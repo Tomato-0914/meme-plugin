@@ -47,7 +47,7 @@ git clone --depth=1 https://github.com/cchanlan/meme-plugin.git ./plugins/meme-p
 | 你的情况 | 怎么做 |
 | --- | --- |
 | 别人给了你地址 | 填进配置 `memeApiUrl`，完事。表情仓库、`#meme部署`、`reposDir` 全都不用管 |
-| 机器上还没有 | 发 `#meme部署`（主人限定），它会先问你用哪种装法：<br>**docker** —— 拉官方镜像跑容器，不用管 Python，镜像约 1.5G<br>**venv** —— 在本机建 Python 环境，约占 2G<br>缺 pm2、git、Python、docker 都会自动装（需要 root 或免密 sudo），装不上才提示<br>两种都要等几分钟，反复发不会重复装 |
+| 机器上还没有 | 发 `#meme部署`（主人限定），它会先问你用哪种装法：<br>**docker** —— 拉官方镜像跑容器，不用管 Python，镜像约 1.5G<br>**venv** —— 建独立 Python 环境，支持 3.9–3.15，约占 2G；不改系统 Python<br>缺 pm2、git、Python、docker 都会自动装（需要 root 或免密 sudo），装不上才提示<br>两种都要等几分钟，反复发不会重复装 |
 | 早就装过 | `memeApiUrl` 指向它，**并且一定要填 `reposDir`**（表情仓库目录，常见 `/opt/meme`） |
 
 > ⚠️ 第三种情况不填 `reposDir` 的话，`#meme更新` 会另外下一份，你更新的是新下的、画图服务读的是老的——
@@ -55,6 +55,17 @@ git clone --depth=1 https://github.com/cchanlan/meme-plugin.git ./plugins/meme-p
 
 撤掉发 `#meme卸载`（会先列清单让你确认，默认不删表情仓库）。
 想完全手动部署见 [docs/技术细节.md](docs/技术细节.md)。
+
+### Python 版本兼容
+
+- **最低 Python 3.9，覆盖至 3.15**（2026-12-01 最新稳定版为 3.15.2）；推荐仍在安全维护的版本，兼容旧版不代表建议继续使用已停止维护的 3.9。
+- 发 `#meme部署 venv` 即可：3.9–3.13 使用 Pillow 10.4，3.14 使用 11.3，3.15 使用 12.3；保留原来的 HTTP 接口及 Python 表情模板，不升级到不兼容的 meme-generator 0.2。
+- 新版本只对下载的指定上游 wheel 做本地依赖声明适配，保留原始程序和许可，重建完整性记录；正常解析依赖并执行 `pip check`，不使用强装或忽略依赖。
+- 当前解释器/平台缺少可用依赖时，优先寻找已有兼容解释器，必要时下载插件专属 Python 3.12；不降级系统 Python、不改全局 PATH。首次兜底下载需要能访问 GitHub（使用已有 Git 代理配置）。
+- 重试会检查依赖、295 个内置表情加载及静态出图；正常环境复用，坏环境先备份、安装失败自动还原。Python 环境修复阶段不改配置和表情仓库；之后完整部署仍按原逻辑备份并写入服务配置。
+- 详细日志在插件数据目录的 `python-runtime/deploy.log`；旧虚拟环境备份在 `python-runtime/backups`，确认服务正常后可删除备份节省空间。`#meme卸载` 会先列出并清理归本插件所有的专属运行时，默认仍保留表情仓库。
+- Windows 与 Linux 共用版本适配逻辑；系统库/CPU 架构仍需有相应二进制包。下载或权限失败会说明原因，不能把未实测平台视为全量验证。
+
 
 ## 指令
 

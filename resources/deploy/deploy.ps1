@@ -3,7 +3,7 @@
   meme-generator 一键部署脚本（Windows / PowerShell 版）
 
   与同目录的 deploy.sh 逐步对应，输出同一套 ::STEP:: / ::OK:: / ::FAIL:: 标记，
-  由 apps/deploy.js 统一解析。全程幂等：venv 在就复用、仓库在就 pull、
+  由 apps/deploy.js 统一解析。全程幂等：venv 校验后复用、仓库在就 pull、
   pm2 有同名就 restart，可以重复执行。
 
   用法: deploy.ps1 <数据目录> <pm2进程名> [pip镜像] [git代理前缀] [监听端口]
@@ -13,6 +13,8 @@ param(
   [string]$Pm2Name = 'meme-plugin',
   [string]$PipIndex = '',
   [string]$GitProxy = '',
+  # 内联执行没有 PSScriptRoot，由 Node 显式传入共用部署组件路径
+  [string]$RuntimeScript = '',
   # 机器上已经有一个 meme 服务占着 2233 时，新装的这套必须换端口
   [int]$Port = 2233
 )
@@ -87,7 +89,7 @@ function Find-Exe($name, $fallbacks) {
 <# 找 3.9+ 的 python.exe：PATH → py 启动器登记的版本 → 常见安装目录 #>
 function Find-Python {
   $cands = New-Object 'System.Collections.Generic.List[string]'
-  foreach ($n in @('python', 'python3')) {
+  foreach ($n in @('python', 'python3', 'python3.15', 'python3.14', 'python3.13', 'python3.12', 'python3.11', 'python3.10', 'python3.9')) {
     foreach ($c in @(Get-Command $n -All -ErrorAction SilentlyContinue)) {
       if ($c.Source -and $c.Source -notlike '*\WindowsApps\*') { $cands.Add($c.Source) }
     }
@@ -194,36 +196,18 @@ if (-not $Py) {
 }
 Ok "环境就绪（$(& $Py --version 2>&1), git, pm2）"
 
-# ── 2. 建 venv ────────────────────────────────────────
-Step '准备 Python 虚拟环境'
-if (Test-Path $VenvPy) {
-  Ok 'venv 已存在，复用'
-} else {
-  New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-  & $Py -m venv $VenvDir 2>&1 | Out-Null
-  if (-not (Test-Path $VenvPy)) { Fail '创建 venv 失败' }
-  Ok 'venv 创建完成'
+# ── 2–3. 共用跨版本 Python 部署逻辑 ────────────────────
+if (-not $RuntimeScript -and $PSScriptRoot) {
+  $RuntimeScript = Join-Path $PSScriptRoot 'python_runtime.py'
 }
-
-# ── 3. 装 meme-generator ──────────────────────────────
-Step '安装 meme-generator（skia-python 较大，可能要几分钟）'
-$PipArgs = @()
-if ($PipIndex) { $PipArgs = @('-i', $PipIndex) }
-
-if (Test-Path $VenvMeme) {
-  $verLine = (& $VenvMeme --version 2>&1) -join ' '
-  $m = [regex]::Match($verLine, '[0-9]+\.[0-9]+(\.[0-9]+)?')
-  Ok "meme-generator 已安装（$(if ($m.Success) { $m.Value } else { '版本未知' })）"
-} else {
-  & $VenvPip install --upgrade pip @PipArgs 2>&1 | Out-Null
-  # 必须锁 0.1.x：0.2 起被 Rust 重写成纯库，既没有 meme 命令也不带 HTTP 服务，
-  # 而本插件全靠那个 HTTP 接口
-  & $VenvPip install 'meme-generator>=0.1,<0.2' @PipArgs 2>&1 | Select-Object -Last 5
-  if (-not (Test-Path $VenvMeme)) {
-    Fail 'meme-generator 安装失败：需要 0.1.x，它依赖 skia-python，Python 版本过新时可能没有预编译包'
-  }
-  Ok 'meme-generator 安装完成'
+if (-not $RuntimeScript -or -not (Test-Path -LiteralPath $RuntimeScript)) {
+  Fail 'Python 部署组件缺失，请完整更新插件后重试'
 }
+$RuntimeArgs = @('--data-dir', $DataDir)
+if ($PipIndex) { $RuntimeArgs += @('--pip-index', $PipIndex) }
+if ($GitProxy) { $RuntimeArgs += @('--git-proxy', $GitProxy) }
+& $Py -u $RuntimeScript @RuntimeArgs
+if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # ── 4. 克隆订阅仓库 ───────────────────────────────────
 Step '拉取表情资源仓库'
@@ -333,26 +317,18 @@ Ok "配置已写入 $ConfigFile"
 
 # ── 6. 下载内置表情资源 ───────────────────────────────
 Step '下载内置表情素材'
-& $VenvMeme download 2>&1 | Out-Null
-if ($LASTEXITCODE -eq 0) { Ok '素材下载完成' } else { Write-Output '  ⚠️ 素材下载有失败项，多数表情仍可用' }
+& $Py -u $RuntimeScript --data-dir $DataDir --download
+if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # ── 7. pm2 起服务 ─────────────────────────────────────
 Step '启动 meme 服务'
-& $Pm2 describe $Pm2Name 2>&1 | Out-Null
-if ($LASTEXITCODE -eq 0) {
-  & $Pm2 restart $Pm2Name 2>&1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { Fail 'pm2 restart 失败' }
-  Ok "服务已重启（$Pm2Name）"
-} else {
-  # Windows 上 pm2 起 .exe 要显式给解释器，直接 pm2 start meme.exe 会被当脚本
-  & $Pm2 start $VenvMeme --name $Pm2Name --cwd $DataDir --interpreter none -- run 2>&1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { Fail 'pm2 start 失败' }
-  Ok "服务已启动（$Pm2Name）"
-}
+& $Py -u $RuntimeScript --data-dir $DataDir --pm2-config $Pm2Name
+if ($LASTEXITCODE -ne 0) { exit 1 }
+$Ecosystem = Join-Path $DataDir 'python-runtime\ecosystem.json'
+& $Pm2 startOrRestart $Ecosystem --only $Pm2Name --update-env 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail 'pm2 启动失败，请检查托管日志' }
+Ok "服务已启动或重启（$Pm2Name）"
 & $Pm2 save 2>&1 | Out-Null
 if ($LASTEXITCODE -eq 0) { Ok 'pm2 配置已保存（重启机器后自动拉起）' }
 
 Write-Output '::DONE::部署完成'
-
-
-

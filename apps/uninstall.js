@@ -149,6 +149,12 @@ function oursReason (info, name) {
 function makePlan () {
   const venvDir = path.join(dataDir, 'venv')
   const defaultRepos = path.join(dataDir, 'repos')
+  const runtimeDir = path.join(dataDir, 'python-runtime')
+  let runtimeOurs = false
+  try {
+    runtimeOurs = !fs.lstatSync(runtimeDir).isSymbolicLink() &&
+      JSON.parse(fs.readFileSync(path.join(runtimeDir, '.owner.json'), 'utf-8')).owner === 'meme-plugin'
+  } catch {}
   const repoRoot = reposRoot()
   const cfgFile = tomlPath()
   const pm2Name = Config.get('deployPm2Name') || 'meme-plugin'
@@ -157,6 +163,7 @@ function makePlan () {
   const plan = {
     pm2Name,
     venv: { path: venvDir, exists: fs.existsSync(venvDir), stat: null },
+    runtime: { path: runtimeDir, exists: fs.existsSync(runtimeDir), ours: runtimeOurs, stat: null },
     repos: {
       path: defaultRepos,
       exists: fs.existsSync(defaultRepos),
@@ -182,6 +189,7 @@ function makePlan () {
   }
 
   if (plan.venv.exists) plan.venv.stat = dirStat(venvDir)
+  if (plan.runtime.ours) plan.runtime.stat = dirStat(runtimeDir)
   if (plan.repos.exists) plan.repos.stat = dirStat(defaultRepos)
   if (fs.existsSync(plan.material.path)) {
     plan.material.exists = true
@@ -284,6 +292,8 @@ function renderPlan (plan, all) {
   }
 
   if (plan.venv.exists) del.push(`· venv 目录 ${plan.venv.path}${sizeOf(plan.venv.stat)}`)
+  if (plan.runtime.ours) del.push(`· 专属 Python、下载缓存和旧环境备份 ${plan.runtime.path}${sizeOf(plan.runtime.stat)}`)
+  else if (plan.runtime.exists) keep.push(`· ${plan.runtime.path}：归属无法确认，不动`)
 
   if (plan.repos.external) {
     keep.push(`· 表情仓库 ${plan.repos.externalPath}：在插件数据目录之外，一个字节都不动`)
@@ -476,6 +486,19 @@ export class memeUninstall extends plugin {
         freed += plan.venv.stat?.bytes || 0
       } else {
         fail.push(`删除 venv 失败：${r.err || '目录还在'}${IS_WIN ? '（文件可能仍被占用，稍等再试一次）' : ''}`)
+      }
+    }
+
+    // 独立解释器必须等 venv 删除后再清理；只认本插件写入的归属标记。
+    if (plan.runtime.ours) {
+      if (fs.existsSync(plan.venv.path)) {
+        fail.push('venv 尚未删除，为避免破坏仍在用的解释器，保留专属 Python')
+      } else {
+        const r = rmTree(plan.runtime.path)
+        if (r.ok) {
+          done.push(`已删除专属 Python、缓存和旧环境备份${sizeOf(plan.runtime.stat)}`)
+          freed += plan.runtime.stat?.bytes || 0
+        } else fail.push(`删除专属 Python 失败：${r.err || '目录还在'}`)
       }
     }
 

@@ -117,7 +117,7 @@ async function menuText ({ bad, raw } = {}) {
   }
 
   lines.push('🔹 不用 docker：#meme部署 venv')
-  lines.push('   在本机装 Python 环境，需要 Python 3.9 以上、git、pm2', '')
+  lines.push('   在本机装 Python 环境，支持 Python 3.9–3.15；不兼容时自动用独立兼容版，不改系统 Python；另需 git、pm2', '')
   lines.push('装完直接发 #摸头 就能用。')
   lines.push('别人给了你现成地址的话不用装，把配置里的服务地址改成那个即可。')
   return lines.join('\n')
@@ -127,7 +127,8 @@ function deployCommand (opts) {
   const { dataDir: dir, pm2Name, pipIndex, gitProxy, port } = opts
   if (IS_WIN) {
     const ps1 = path.join(pluginResources, 'deploy', 'deploy.ps1')
-    const named = ['-DataDir', dir, '-Pm2Name', pm2Name, '-Port', String(port)]
+    const named = ['-DataDir', dir, '-Pm2Name', pm2Name, '-Port', String(port),
+      '-RuntimeScript', path.join(pluginResources, 'deploy', 'python_runtime.py')]
     if (pipIndex) named.push('-PipIndex', pipIndex)
     if (gitProxy) named.push('-GitProxy', gitProxy)
     const cmd = winShell()
@@ -212,6 +213,12 @@ export class memeDeploy extends plugin {
       ? '\n── 本机部署情况 ──'
       : '\n── 本机部署情况（你用的是外部服务，这几项空着是正常的）──')
     lines.push(`${fs.existsSync(venvBin) ? '✅' : '⬜'} venv：${fs.existsSync(venvBin) ? '已安装' : '未部署'}`)
+    if (fs.existsSync(venvBin)) {
+      try {
+        const env = JSON.parse(fs.readFileSync(path.join(dataDir, 'python-runtime', 'environment.json'), 'utf-8'))
+        lines.push(`   Python ${env.python} / Pillow ${env.packages?.Pillow || '未知'}（部署时检查通过）`)
+      } catch {}
+    }
 
     let repoCount = 0
     if (fs.existsSync(reposDir)) {
@@ -348,9 +355,23 @@ export class memeDeploy extends plugin {
       gitProxy: Config.get('gitProxy') || '',
       port
     })
-    if (!fs.existsSync(file)) {
+    if (!fs.existsSync(file) || !fs.existsSync(path.join(pluginResources, 'deploy', 'python_runtime.py'))) {
       await e.reply(`❌ 部署脚本不存在，请重新安装插件`)
       return true
+    }
+
+    // 不能把同名但属于别人的 PM2 进程重启掉。
+    const existing = pm2Proc(pm2Name)
+    if (existing) {
+      const inside = p => {
+        if (!p) return false
+        const rel = path.relative(dataDir, path.resolve(p))
+        return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel))
+      }
+      if (!inside(existing.pm2_env?.pm_exec_path) && !inside(existing.pm2_env?.pm_cwd)) {
+        await e.reply(`❌ PM2 名称「${pm2Name}」已被其他服务占用，请修改部署服务名后重试；不会重启它。`)
+        return true
+      }
     }
 
     // 已经有能用的服务时先提醒，避免误装一套多余的
@@ -368,8 +389,8 @@ export class memeDeploy extends plugin {
 
     await e.reply(
       '🚀 开始部署 meme-generator（可选组件）\n' +
-      `会做这些事：建 venv → 装 meme-generator → 拉 ${(Config.get('repos') || []).length} 个表情仓库 → 写配置 → pm2 起服务\n` +
-      '首次部署要下载 skia-python 等依赖，可能要几分钟，请耐心等~'
+      `会做这些事：检查/修复独立 Python 环境 → 装兼容依赖 → 拉 ${(Config.get('repos') || []).length} 个表情仓库 → 写配置 → pm2 起服务\n` +
+      '支持 Python 3.9–3.15；必要时自动准备独立兼容版，不改系统 Python。首次下载可能要几分钟~'
     )
 
     let result = await this.runScript(cmd, argv, e)
@@ -532,18 +553,23 @@ export class memeDeploy extends plugin {
       const child = spawn(cmd, argv, {
         cwd: dataDir,
         env: { ...process.env },
-        timeout: 900000
+        windowsHide: true,
+        timeout: 1200000
       })
 
-      const handle = chunk => {
-        for (const line of String(chunk).split('\n')) {
+      let stdoutBuffer = ''
+      const handle = (chunk, flush = false) => {
+        stdoutBuffer += String(chunk)
+        const lines = stdoutBuffer.split('\n')
+        stdoutBuffer = flush ? '' : lines.pop()
+        for (const line of lines) {
           if (!line.trim()) continue
           if (line.startsWith('::STEP::')) {
             lastStep = line.slice(8)
             sawStep = true
             logger.mark(`${logPrefix} 部署: ${lastStep}`)
             // 耗时步骤即时反馈，免得主人以为卡死了
-            if (/安装 meme-generator|下载内置/.test(lastStep)) {
+            if (/Python|Pillow|安装 meme-generator|下载内置/.test(lastStep)) {
               e.reply(`⏳ ${lastStep}...`).catch(() => {})
             }
           } else if (line.startsWith('::OK::')) {
@@ -560,6 +586,8 @@ export class memeDeploy extends plugin {
         }
       }
 
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
       child.stdout.on('data', handle)
       child.stderr.on('data', chunk => {
         const t = String(chunk).trim()
@@ -577,6 +605,7 @@ export class memeDeploy extends plugin {
       })
 
       child.on('close', code => {
+        handle('', true)
         const errs = cleanPsError(errLines)
         if (failed) {
           resolve({ ok: false, sawStep, errLines: errs, messages: [...messages, `✗ ${failed}`] })

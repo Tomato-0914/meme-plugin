@@ -2,7 +2,7 @@
 # meme-generator 一键部署脚本（可选）
 #
 # 由 meme-plugin 的 #meme部署 指令调用，也可以手动执行。
-# 全程幂等：venv 在就复用、仓库在就 pull、pm2 有同名就 restart，可重复运行。
+# 全程幂等：venv 校验后复用、仓库在就 pull、pm2 有同名就 restart，可重复运行。
 #
 # 用法: deploy.sh <数据目录> <pm2进程名> [pip镜像] [git代理前缀] [监听端口]
 
@@ -152,7 +152,7 @@ if [ -z "$PM2" ]; then
 fi
 
 PY=""
-for c in python3 python; do
+for c in python3 python python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9; do
   if command -v "$c" >/dev/null 2>&1; then
     ver=$("$c" -c 'import sys;print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null)
     major=${ver%%.*}; minor=${ver##*.}
@@ -165,7 +165,7 @@ done
 if [ -z "$PY" ]; then
   step "安装 Python 3（画图服务要用）"
   if install_pkg "python3 python3-venv" || install_pkg python3; then
-    for c in python3 python; do
+    for c in python3 python python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9; do
       if command -v "$c" >/dev/null 2>&1; then
         ver=$("$c" -c 'import sys;print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null)
         major=${ver%%.*}; minor=${ver##*.}
@@ -180,34 +180,14 @@ if [ -z "$PY" ]; then
 fi
 ok "环境就绪（$($PY --version 2>&1)，git，pm2）"
 
-# ── 2. 建 venv ────────────────────────────────────────
-step "准备 Python 虚拟环境"
-if [ -x "$VENV_DIR/bin/python" ]; then
-  ok "venv 已存在，复用"
-else
-  mkdir -p "$DATA_DIR"
-  "$PY" -m venv "$VENV_DIR" 2>&1 || fail "创建 venv 失败，可能缺少 python3-venv：apt install python3-venv"
-  ok "venv 创建完成"
-fi
-
-# ── 3. 装 meme-generator ──────────────────────────────
-step "安装 meme-generator（skia-python 较大，可能要几分钟）"
-PIP_ARGS=""
-[ -n "$PIP_INDEX" ] && PIP_ARGS="-i $PIP_INDEX"
-
-if [ -x "$VENV_DIR/bin/meme" ]; then
-  # meme --version 之前会先吐一串 Fontconfig 警告，直接 head -1 会把警告当版本号报出来
-  ver=$("$VENV_DIR/bin/meme" --version 2>&1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)
-  ok "meme-generator 已安装（${ver:-版本未知}）"
-else
-  "$VENV_DIR/bin/pip" install --upgrade pip $PIP_ARGS >/dev/null 2>&1
-  # 必须锁 0.1.x：0.2 起 meme-generator 被 Rust 重写成了纯库（装出来只有一个
-  # abi3.so），既没有 meme 命令也不带 HTTP 服务，而本插件全靠那个 HTTP 接口。
-  # 不锁的话 pip 会装上 0.2.x，然后卡在下面这句检查上。
-  "$VENV_DIR/bin/pip" install "meme-generator>=0.1,<0.2" $PIP_ARGS 2>&1 | tail -5
-  [ -x "$VENV_DIR/bin/meme" ] || fail "meme-generator 安装失败：需要 0.1.x，它依赖 skia-python，Python 版本过新时可能没有预编译包（实测 3.11 可用）"
-  ok "meme-generator 安装完成"
-fi
+# ── 2–3. 共用跨版本 Python 部署逻辑 ────────────────────
+# 元数据适配、依赖检查、坏环境备份/回滚与专属 Python 兜底均由同一实现负责。
+RUNTIME_SCRIPT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/python_runtime.py"
+[ -f "$RUNTIME_SCRIPT" ] || fail "Python 部署组件缺失，请完整更新插件后重试"
+RUNTIME_ARGS=(--data-dir "$DATA_DIR")
+[ -n "$PIP_INDEX" ] && RUNTIME_ARGS+=(--pip-index "$PIP_INDEX")
+[ -n "$GIT_PROXY" ] && RUNTIME_ARGS+=(--git-proxy "$GIT_PROXY")
+"$PY" -u "$RUNTIME_SCRIPT" "${RUNTIME_ARGS[@]}" || exit 1
 
 # ── 4. 克隆订阅仓库 ───────────────────────────────────
 step "拉取表情资源仓库"
@@ -311,26 +291,16 @@ step "下载内置表情素材"
 # 必须加超时：这步要从 GitHub 拉几百个文件，国内无代理时会长时间干等
 # （实测 6 分钟一个文件都没落盘）。素材缺失只影响用到它的那部分表情，
 # 服务本身照样起得来，所以宁可超时跳过，也不要让整个部署卡死在这里。
-if timeout 300 "$VENV_DIR/bin/meme" download >/dev/null 2>&1; then
-  ok "素材下载完成"
-else
-  echo "  ⚠️ 素材下载未完成（超时或有失败项），不影响服务启动"
-  echo "  想补齐可稍后手动跑：$VENV_DIR/bin/meme download"
-fi
+"$PY" -u "$RUNTIME_SCRIPT" --data-dir "$DATA_DIR" --download || exit 1
 
 # ── 7. pm2 起服务 ─────────────────────────────────────
 step "启动 meme 服务"
-if "$PM2" describe "$PM2_NAME" >/dev/null 2>&1; then
-  "$PM2" restart "$PM2_NAME" >/dev/null 2>&1 || fail "pm2 restart 失败"
-  ok "服务已重启（$PM2_NAME）"
-else
-  # 必须显式指定解释器：venv/bin/meme 是个没有扩展名的 Python 脚本，
-  # pm2 猜不出来就默认拿 node 去跑，报 SyntaxError: Unexpected identifier 'meme_generator'
-  "$PM2" start "$VENV_DIR/bin/meme" --name "$PM2_NAME" --cwd "$DATA_DIR" \
-    --interpreter "$VENV_DIR/bin/python" -- run >/dev/null 2>&1 \
-    || fail "pm2 start 失败"
-  ok "服务已启动（$PM2_NAME）"
-fi
+# ecosystem 使用相对入口，避免 PM2 将带空格的绝对路径误判成 bash 命令；
+# startOrRestart 同时修正旧托管参数，不复用错误的解释器/入口。
+"$PY" -u "$RUNTIME_SCRIPT" --data-dir "$DATA_DIR" --pm2-config "$PM2_NAME" || exit 1
+"$PM2" startOrRestart "$DATA_DIR/python-runtime/ecosystem.json" --only "$PM2_NAME" --update-env >/dev/null 2>&1 \
+  || fail "pm2 启动失败，请检查托管日志"
+ok "服务已启动或重启（$PM2_NAME）"
 "$PM2" save >/dev/null 2>&1 && ok "pm2 配置已保存（重启机器后自动拉起）"
 
 echo "::DONE::部署完成"
