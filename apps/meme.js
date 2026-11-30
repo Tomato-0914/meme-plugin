@@ -61,9 +61,9 @@ export class memeMaker extends plugin {
   }
 
   async makeMeme (e) {
-    if (MemeIndex.isEmpty) return false
     // 拉黑的人、关掉表情的群都静默放行，不回提示 —— 那种提示反而给了对方刷屏的抓手
     if (blocked(e)) return false
+    if (!await MemeIndex.ensureReady()) return false
 
     // 只去掉前导 #，不能用 replace('#','') —— 参数分隔符也是 #（如 #爬#33）
     const msg = _.trimStart(e.msg, '#')

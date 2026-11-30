@@ -75,7 +75,7 @@ export class memeFun extends plugin {
     // 拉黑的人、关掉表情的群、整活功能被关掉，都静默放行，不回提示
     if (blocked(e)) return false
     if (!Config.get('enableFun')) return false
-    if (MemeIndex.isEmpty) {
+    if (!await MemeIndex.ensureReady()) {
       await e.reply(emptyIndexTip())
       return true
     }
@@ -561,7 +561,7 @@ export class memeFun extends plugin {
   async daily (e) {
     if (blocked(e)) return false
     if (!Config.get('enableFun')) return false
-    if (MemeIndex.isEmpty) {
+    if (!await MemeIndex.ensureReady()) {
       await e.reply(emptyIndexTip())
       return true
     }

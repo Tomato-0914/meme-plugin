@@ -80,7 +80,7 @@ export class memeList extends plugin {
    */
   async showList (e) {
     if (blocked(e)) return false
-    if (MemeIndex.isEmpty) {
+    if (!await MemeIndex.ensureReady()) {
       await e.reply(emptyIndexTip())
       return true
     }
@@ -129,7 +129,7 @@ export class memeList extends plugin {
 
   async showTags (e) {
     if (blocked(e)) return false
-    if (MemeIndex.isEmpty) {
+    if (!await MemeIndex.ensureReady()) {
       await e.reply(emptyIndexTip())
       return true
     }
@@ -195,7 +195,7 @@ export class memeList extends plugin {
     if (blocked(e)) return false
     // 索引空了（多半是刚卸载完服务）也要给 emptyIndexTip 那两条出路：
     // 「请先发 #meme更新」在这种情况下只会再撞一次连不上
-    if (MemeIndex.isEmpty) {
+    if (!await MemeIndex.ensureReady()) {
       await e.reply(emptyIndexTip())
       return true
     }
@@ -225,7 +225,7 @@ export class memeList extends plugin {
    */
   async recentNew (e) {
     if (blocked(e)) return false
-    if (MemeIndex.isEmpty) {
+    if (!await MemeIndex.ensureReady()) {
       await e.reply(emptyIndexTip())
       return true
     }

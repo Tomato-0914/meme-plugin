@@ -9,22 +9,53 @@ import { argSchemas } from '../utils/args.js'
 const KEYMAP_FILE = () => dataPath('keyMap.json')
 const INFOS_FILE = () => dataPath('infos.json')
 
-/** 关键词 → 表情 code */
-let keyMap = {}
-/** 表情 code → info */
-let infos = {}
 /**
- * keyMap 的关键词按长度降序缓存，用于最长匹配。
- * 用首个匹配会让「摸」抢走「摸鱼」、「跳」抢走「跳舞」，
- * 实测有 51 个短关键词会吃掉 75 个长关键词，那些表情永远打不出来。
+ * 热重载可能与几十秒的 #meme更新 交错：旧模块负责刷新，新模块负责消息。
+ * 只把数据/进行中的任务放到进程级仓库，方法仍由当前模块定义，避免冻结旧代码。
+ * 按实际数据文件路径隔离，不同实例/测试数据目录不能串索引。
  */
-let sortedKeys = []
+const STATE_KEY = Symbol.for('meme-plugin.index-state.v1')
+const states = globalThis[STATE_KEY] || (globalThis[STATE_KEY] = new Map())
+const statePath = KEYMAP_FILE()
+if (!states.has(statePath)) {
+  states.set(statePath, {
+    keyMap: {}, infos: {}, sortedKeys: [], loaded: false, revision: 0, epoch: 0,
+    refreshPromise: null, readyPromise: null, retryAt: 0
+  })
+}
+const state = states.get(statePath)
+const RETRY_MS = 30000
 
-function rebuildIndex () {
-  sortedKeys = Object.keys(keyMap).sort((a, b) => b.length - a.length)
+/** 完整快照一次发布；同样数量但映射不同也必须作废黑名单缓存。 */
+function publish (keyMap, infos) {
+  state.keyMap = keyMap
+  state.infos = infos
+  // 最长匹配，避免短关键词抢走长关键词。
+  state.sortedKeys = Object.keys(keyMap).sort((a, b) => b.length - a.length)
+  state.loaded = true
+  state.revision++
 }
 
-/** blackMemes 解析结果的缓存，避免每条消息都重算一遍 */
+function validSnapshot (keyMap, infos) {
+  const record = value => value && typeof value === 'object' && !Array.isArray(value)
+  return record(keyMap) && record(infos) &&
+    Object.values(infos).every(info => record(info) && record(info.params_type)) &&
+    Object.entries(keyMap).every(([keyword, code]) =>
+      keyword && typeof code === 'string' && Object.prototype.hasOwnProperty.call(infos, code))
+}
+
+/** 同目录临时文件 + rename，不给其他模块/进程读到半截 JSON。 */
+function writeCache (file, value) {
+  const temp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
+  try {
+    fs.writeFileSync(temp, JSON.stringify(value))
+    fs.renameSync(temp, file)
+  } finally {
+    if (fs.existsSync(temp)) fs.rmSync(temp, { force: true })
+  }
+}
+
+/** blackMemes 解析缓存留在当前代码模块，数据版本变化时一律失效。 */
 let blockCache = { sig: null, set: new Set() }
 
 /**
@@ -40,53 +71,69 @@ let blockCache = { sig: null, set: new Set() }
 function blockedCodes () {
   const raw = Config.get('blackMemes') || []
   const list = (Array.isArray(raw) ? raw : [raw]).map(x => String(x).trim()).filter(Boolean)
-  // sortedKeys.length 一起进签名：刷新索引后关键词映射可能变了，缓存要失效
-  const sig = `${list.join('')}|${sortedKeys.length}`
+  // revision 进签名：表情数量不变但映射变了，也要重新解析黑名单。
+  const sig = `${list.join('')}|${state.revision}`
   if (blockCache.sig === sig) return blockCache.set
 
   const set = new Set()
   for (const item of list) {
-    if (item in infos) set.add(item)
-    else if (keyMap[item]) set.add(keyMap[item])
+    if (item in state.infos) set.add(item)
+    else if (state.keyMap[item]) set.add(state.keyMap[item])
   }
   blockCache = { sig, set }
   return set
 }
 
 const MemeIndex = {
-  get keyMap () { return keyMap },
-  get infos () { return infos },
-  get sortedKeys () { return sortedKeys },
+  get keyMap () { return state.keyMap },
+  get infos () { return state.infos },
+  get sortedKeys () { return state.sortedKeys },
 
-  get memeCount () { return Object.keys(infos).length },
-  get keywordCount () { return sortedKeys.length },
-  get isEmpty () { return sortedKeys.length === 0 },
+  get memeCount () { return Object.keys(state.infos).length },
+  get keywordCount () { return state.sortedKeys.length },
+  get isEmpty () { return state.sortedKeys.length === 0 },
 
   /** 该表情是否被拉黑 —— 站内生成走 code 直连，绕过了 match()，得自己查一次 */
   isBlocked (code) { return blockedCodes().has(code) },
 
-  /** 从磁盘缓存载入 */
+  /** 每个进程/数据目录仅初始化一次；热重载不能把已刷新的内存退回旧磁盘。 */
   loadFromDisk () {
+    if (state.loaded) return state.sortedKeys.length
+    let keyMap = {}
+    let infos = {}
     try {
-      if (fs.existsSync(KEYMAP_FILE())) {
+      if (fs.existsSync(KEYMAP_FILE()) && fs.existsSync(INFOS_FILE())) {
         keyMap = JSON.parse(fs.readFileSync(KEYMAP_FILE(), 'utf-8'))
-      }
-      if (fs.existsSync(INFOS_FILE())) {
         infos = JSON.parse(fs.readFileSync(INFOS_FILE(), 'utf-8'))
+        if (!validSnapshot(keyMap, infos)) throw new Error('关键词与表情信息缓存不完整')
       }
     } catch (err) {
       logger.error(`${logPrefix} 载入本地缓存失败: ${err.message}`)
       keyMap = {}
       infos = {}
     }
-    rebuildIndex()
-    // 首见记录跟着索引一起对账。这里是「首次建立」的唯一入口：
-    // 老用户第一次跑到这儿时文件还不存在，全部记 0 让排序回退到作者日期，
-    // 不能把已有的 900 多个表情都标成「今天刚见到」
-    if (sortedKeys.length) {
-      FirstSeen.sync(Object.keys(infos), !FirstSeen.exists())
+    publish(keyMap, infos)
+    if (state.sortedKeys.length) {
+      // 老用户首次建立首见记录时记 0，不把整库标成今天新增。
+      FirstSeen.sync(Object.keys(state.infos), !FirstSeen.exists())
     }
-    return sortedKeys.length
+    return state.sortedKeys.length
+  },
+
+  /** 首条制作/列表等指令可等待同一初始化任务，不要求先发列表“唤醒”。 */
+  ensureReady () {
+    if (!this.isEmpty) return Promise.resolve(true)
+    if (state.readyPromise) return state.readyPromise
+    if (Date.now() < state.retryAt) return Promise.resolve(false)
+    state.retryAt = Date.now() + RETRY_MS
+    const pending = this.refreshFromApi().then(() => !this.isEmpty).catch(err => {
+      logger.warn(`${logPrefix} 初始化表情索引失败: ${err.message}`)
+      return false
+    }).finally(() => {
+      if (state.readyPromise === pending) state.readyPromise = null
+    })
+    state.readyPromise = pending
+    return pending
   },
 
   /**
@@ -97,9 +144,11 @@ const MemeIndex = {
    * 「显示不出来」比「显示得出来但用不了」好懂得多。
    */
   clear () {
-    keyMap = {}
-    infos = {}
-    rebuildIndex()
+    state.epoch++
+    state.refreshPromise = null
+    state.readyPromise = null
+    state.retryAt = Date.now() + RETRY_MS
+    publish({}, {})
     blockCache = { sig: null, set: new Set() }
     let removed = 0
     for (const f of [KEYMAP_FILE(), INFOS_FILE()]) {
@@ -121,35 +170,39 @@ const MemeIndex = {
    * 而这里刷的是 Yunzai 侧的第二层缓存 —— 两层都刷了新表情才真能用。
    * @returns {Promise<{count:number, keywordCount:number, added:string[], addedCodes:string[]}>}
    */
-  async refreshFromApi () {
-    const oldKeyMap = { ...keyMap }
-    const oldCount = Object.keys(infos).length
-    const { keyMap: newKeyMap, infos: newInfos, failed = [] } = await MemeApi.fetchAll()
-    const newCount = Object.keys(newInfos).length
-    if (newCount === 0) {
-      throw new Error('从服务端拉到 0 个表情，已保留原缓存')
-    }
-    // 数量腰斩几乎只有一种原因：服务还在扫 meme_dirs 就被抢先读了。
-    // 不阻断（万一真是删了仓库），但要留痕，方便对着日志判断
-    if (oldCount > 0 && newCount < oldCount * 0.5) {
-      logger.error(
-        `${logPrefix} 表情数从 ${oldCount} 掉到 ${newCount}，疑似服务没扫完 meme_dirs 就被读取；` +
-        '若非故意删仓库，等十几秒再发一次 #meme刷新'
-      )
-    }
-    keyMap = newKeyMap
-    infos = newInfos
-    fs.writeFileSync(KEYMAP_FILE(), JSON.stringify(keyMap))
-    fs.writeFileSync(INFOS_FILE(), JSON.stringify(infos))
-    rebuildIndex()
-    const added = Object.keys(keyMap).filter(k => !(k in oldKeyMap))
-    // 记下「本机第一次见到」的时间。服务端给的日期是作者标的，跟装机时间无关，
-    // 光靠它排序会让刚拉到的表情沉在下面（实测新表情只排到第 26 位）。
-    // 先丢掉仓库扫描缓存 —— 刚 git pull 下来的新目录得重新扫一遍才看得到
-    FirstSeen.invalidate()
-    const addedCodes = FirstSeen.sync(Object.keys(infos), !FirstSeen.exists())
-    logger.mark(`${logPrefix} 索引已刷新：${this.memeCount} 个表情 / ${this.keywordCount} 个关键词`)
-    return { count: this.memeCount, keywordCount: this.keywordCount, added, addedCodes, failed }
+  refreshFromApi () {
+    if (state.refreshPromise) return state.refreshPromise
+    const epoch = state.epoch
+    const pending = (async () => {
+      const oldKeyMap = { ...state.keyMap }
+      const oldCount = Object.keys(state.infos).length
+      const { keyMap: newKeyMap, infos: newInfos, failed = [] } = await MemeApi.fetchAll()
+      if (epoch !== state.epoch) throw new Error('索引已清理，已丢弃旧刷新结果')
+      if (!validSnapshot(newKeyMap, newInfos)) throw new Error('服务端表情数据不完整，已保留原缓存')
+      const newCount = Object.keys(newInfos).length
+      if (newCount === 0 || Object.keys(newKeyMap).length === 0) {
+        throw new Error('从服务端拉到 0 个表情或关键词，已保留原缓存')
+      }
+      if (oldCount > 0 && newCount < oldCount * 0.5) {
+        logger.error(
+          `${logPrefix} 表情数从 ${oldCount} 掉到 ${newCount}，疑似服务没扫完 meme_dirs 就被读取；` +
+          '若非故意删仓库，等十几秒再发一次 #meme刷新'
+        )
+      }
+      writeCache(KEYMAP_FILE(), newKeyMap)
+      writeCache(INFOS_FILE(), newInfos)
+      publish(newKeyMap, newInfos)
+      state.retryAt = 0
+      const added = Object.keys(state.keyMap).filter(k => !(k in oldKeyMap))
+      FirstSeen.invalidate()
+      const addedCodes = FirstSeen.sync(Object.keys(state.infos), !FirstSeen.exists())
+      logger.mark(`${logPrefix} 索引已刷新：${this.memeCount} 个表情 / ${this.keywordCount} 个关键词`)
+      return { count: this.memeCount, keywordCount: this.keywordCount, added, addedCodes, failed }
+    })().finally(() => {
+      if (state.refreshPromise === pending) state.refreshPromise = null
+    })
+    state.refreshPromise = pending
+    return pending
   },
 
   /**
@@ -160,27 +213,27 @@ const MemeIndex = {
    */
   recentCodes (limit) {
     const list = this.allCodes()
-      .map(code => ({ code, t: FirstSeen.sortKey(code, infos[code]) }))
+      .map(code => ({ code, t: FirstSeen.sortKey(code, state.infos[code]) }))
       .sort((a, b) => b.t - a.t)
       .map(x => x.code)
     return limit > 0 ? list.slice(0, limit) : list
   },
 
   /**
-   * 最长匹配。sortedKeys 已按长度降序，首个 startsWith 命中即最长。
+   * 最长匹配。state.sortedKeys 已按长度降序，首个 startsWith 命中即最长。
    * @returns {{keyword: string, code: string, info: object, rest: string}|null}
    */
   match (msg) {
     const blocked = blockedCodes()
     // 跳过被拉黑的表情继续往下找：拉黑「摸头」时，若还有更短的关键词能匹配，
     // 那个表情不该跟着一起哑掉
-    const keyword = sortedKeys.find(k => msg.startsWith(k) && !blocked.has(keyMap[k]))
+    const keyword = state.sortedKeys.find(k => msg.startsWith(k) && !blocked.has(state.keyMap[k]))
     if (!keyword) return null
-    const code = keyMap[keyword]
+    const code = state.keyMap[keyword]
     return {
       keyword,
       code,
-      info: infos[code],
+      info: state.infos[code],
       rest: msg.slice(keyword.length)
     }
   },
@@ -194,7 +247,7 @@ const MemeIndex = {
     if (!q) return []
     const blocked = blockedCodes()
     const hits = new Map()
-    for (const [code, info] of Object.entries(infos)) {
+    for (const [code, info] of Object.entries(state.infos)) {
       if (blocked.has(code)) continue
       let hitBy = null
       if ((info.keywords || []).some(k => k.toLowerCase().includes(q))) hitBy = 'keyword'
@@ -214,7 +267,7 @@ const MemeIndex = {
   getTags () {
     const blocked = blockedCodes()
     const counter = new Map()
-    for (const [code, info] of Object.entries(infos)) {
+    for (const [code, info] of Object.entries(state.infos)) {
       if (blocked.has(code)) continue
       for (const t of (info.tags || [])) {
         counter.set(t, (counter.get(t) || 0) + 1)
@@ -231,7 +284,7 @@ const MemeIndex = {
   getByTag (tag) {
     const t = tag.trim().toLowerCase()
     const blocked = blockedCodes()
-    return Object.entries(infos)
+    return Object.entries(state.infos)
       .filter(([code, info]) => !blocked.has(code) && (info.tags || []).some(x => x.toLowerCase() === t))
       .map(([code]) => code)
   },
@@ -239,15 +292,15 @@ const MemeIndex = {
   /** 全部 code，用于分页 */
   allCodes () {
     const blocked = blockedCodes()
-    return Object.keys(infos).filter(code => !blocked.has(code))
+    return Object.keys(state.infos).filter(code => !blocked.has(code))
   },
 
   /** 适合随机的表情：只需一张图、不需要文字 */
   randomCandidates () {
     const blocked = blockedCodes()
-    return Object.keys(infos).filter(code => {
+    return Object.keys(state.infos).filter(code => {
       if (blocked.has(code)) return false
-      const pt = infos[code]?.params_type
+      const pt = state.infos[code]?.params_type
       return pt && pt.min_images === 1 && pt.min_texts === 0
     })
   },
@@ -262,9 +315,9 @@ const MemeIndex = {
    */
   pairCandidates () {
     const blocked = blockedCodes()
-    return Object.keys(infos).filter(code => {
+    return Object.keys(state.infos).filter(code => {
       if (blocked.has(code)) return false
-      const pt = infos[code]?.params_type
+      const pt = state.infos[code]?.params_type
       return pt && pt.min_images === 2 && pt.max_images >= 2 && pt.min_texts === 0
     })
   },
@@ -275,7 +328,7 @@ const MemeIndex = {
     // 排序和 #meme新增 用同一套键：优先本机首见时间，缺了回退作者日期。
     // 原来只比 date_modified 字符串，结果刚 #meme更新 拉到的表情
     // （作者标的日期是几个月前）在站上沉到几十位之后，看着像「没更新成功」
-    return Object.entries(infos)
+    return Object.entries(state.infos)
       .filter(([code]) => !blocked.has(code))
       .sort((a, b) => FirstSeen.sortKey(b[0], b[1]) - FirstSeen.sortKey(a[0], a[1]))
       .map(([code, info]) => {
@@ -303,5 +356,8 @@ const MemeIndex = {
     })
   }
 }
+
+// 模型独立导入也能立即用磁盘索引，不依赖 index.js/列表入口先执行。
+MemeIndex.loadFromDisk()
 
 export default MemeIndex

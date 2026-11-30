@@ -3,7 +3,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Config from './model/config.js'
 import MemeIndex from './model/memeIndex.js'
-import MemeApi from './model/memeApi.js'
 import { startWebServer } from './server/index.js'
 import { logPrefix, dataDir } from './constants/path.js'
 import { mkdirs } from './utils/file.js'
@@ -20,17 +19,12 @@ if (count > 0) {
   logger.info(`${logPrefix} 已载入 ${MemeIndex.memeCount} 个表情 / ${count} 个关键词`)
 } else {
   logger.mark(`${logPrefix} 本地无缓存，尝试从 ${Config.getApiUrl()} 拉取…`)
-  MemeApi.ping().then(async alive => {
-    if (!alive) {
-      logger.warn(`${logPrefix} 连不上 meme 服务（${Config.getApiUrl()}）`)
+  MemeIndex.ensureReady().then(ready => {
+    if (ready) {
+      logger.info(`${logPrefix} 已拉取 ${MemeIndex.memeCount} 个表情 / ${MemeIndex.keywordCount} 个关键词`)
+    } else {
+      logger.warn(`${logPrefix} 暂未取得表情索引（${Config.getApiUrl()}），后续指令会自动重试`)
       logger.warn(`${logPrefix} 已有服务：改配置 memeApiUrl；没有服务：发 #meme部署 一键装（可选）`)
-      return
-    }
-    try {
-      const r = await MemeIndex.refreshFromApi()
-      logger.info(`${logPrefix} 已拉取 ${r.count} 个表情 / ${r.keywordCount} 个关键词`)
-    } catch (err) {
-      logger.error(`${logPrefix} 拉取表情数据失败: ${err.message}`)
     }
   })
 }

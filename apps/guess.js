@@ -65,7 +65,7 @@ export class memeGuess extends plugin {
     // 排行不带开关：猜都让玩了，凭什么不让看榜
     if (/排行|统计|榜单?/.test(e.msg)) return await this.ranking(e)
 
-    if (MemeIndex.isEmpty) {
+    if (!await MemeIndex.ensureReady()) {
       await e.reply(emptyIndexTip())
       return true
     }

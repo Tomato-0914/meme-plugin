@@ -29,7 +29,7 @@ export class memeSearch extends plugin {
       await e.reply('要搜什么呢？比如：#meme搜索 猫')
       return true
     }
-    if (MemeIndex.isEmpty) {
+    if (!await MemeIndex.ensureReady()) {
       await e.reply(emptyIndexTip())
       return true
     }
