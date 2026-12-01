@@ -331,6 +331,6 @@ $Ecosystem = Join-Path $DataDir 'python-runtime\ecosystem.json'
 if ($LASTEXITCODE -ne 0) { Fail 'pm2 启动失败，请检查托管日志' }
 Ok "服务已启动或重启（$Pm2Name）"
 & $Pm2 save 2>&1 | Out-Null
-if ($LASTEXITCODE -eq 0) { Ok 'pm2 配置已保存（重启机器后自动拉起）' }
+if ($LASTEXITCODE -eq 0) { Ok 'pm2 进程清单已保存；下次云崽启动时插件会恢复此服务' }
 
 Write-Output '::DONE::部署完成'

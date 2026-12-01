@@ -7,10 +7,15 @@ import { startWebServer } from './server/index.js'
 import { logPrefix, dataDir } from './constants/path.js'
 import { mkdirs } from './utils/file.js'
 import { runCleanup, startCleanupTimer } from './utils/cleanup.js'
+import { restoreManagedService } from './utils/serviceStartup.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 mkdirs(dataDir)
+
+// Restore only this plugin's existing venv after the bot/container restarts.
+// Keep loading cached commands while the asynchronous PM2 startup completes.
+const serviceReady = restoreManagedService()
 
 // ── 载入索引 ──
 // 先读磁盘缓存，让插件立刻可用；缓存为空再去服务端拉
@@ -19,7 +24,7 @@ if (count > 0) {
   logger.info(`${logPrefix} 已载入 ${MemeIndex.memeCount} 个表情 / ${count} 个关键词`)
 } else {
   logger.mark(`${logPrefix} 本地无缓存，尝试从 ${Config.getApiUrl()} 拉取…`)
-  MemeIndex.ensureReady().then(ready => {
+  serviceReady.then(() => MemeIndex.ensureReady()).then(ready => {
     if (ready) {
       logger.info(`${logPrefix} 已拉取 ${MemeIndex.memeCount} 个表情 / ${MemeIndex.keywordCount} 个关键词`)
     } else {

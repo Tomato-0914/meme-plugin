@@ -301,6 +301,6 @@ step "启动 meme 服务"
 "$PM2" startOrRestart "$DATA_DIR/python-runtime/ecosystem.json" --only "$PM2_NAME" --update-env >/dev/null 2>&1 \
   || fail "pm2 启动失败，请检查托管日志"
 ok "服务已启动或重启（$PM2_NAME）"
-"$PM2" save >/dev/null 2>&1 && ok "pm2 配置已保存（重启机器后自动拉起）"
+"$PM2" save >/dev/null 2>&1 && ok "pm2 进程清单已保存；下次云崽启动时插件会恢复此服务"
 
 echo "::DONE::部署完成"

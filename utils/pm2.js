@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 
 /**
  * 调 pm2 的统一入口。
@@ -139,10 +139,100 @@ export function pm2Proc (name) {
   const r = pm2(['jlist'], { timeout: 30000 })
   if (!r.ok || !r.out) return null
   try {
-    // 某些 pm2 版本会在 JSON 前面吐一行提示，从第一个 [ 开始截
-    const i = r.out.indexOf('[')
-    return JSON.parse(i > 0 ? r.out.slice(i) : r.out).find(p => p.name === name) || null
+    return parseProcessList(r.out).find(p => p.name === name) || null
   } catch {
     return null
+  }
+}
+
+/** A cold daemon can prepend [PM2] banners; never treat parse failure as []. */
+export function parseProcessList (text) {
+  const clean = String(text).replace(/\x1b\[[0-9;]*m/g, '')
+  for (const hit of clean.matchAll(/^\s*(?=\[)/gm)) {
+    try {
+      const list = JSON.parse(clean.slice(hit.index).trim())
+      if (Array.isArray(list) && list.every(p => p && typeof p.name === 'string' && p.pm2_env && typeof p.pm2_env === 'object')) return list
+    } catch {}
+  }
+  throw new Error('PM2 进程列表格式异常，停止自动恢复')
+}
+
+// On Windows execute the JS entry with Node, avoiding cmd.exe argument expansion.
+function asyncInvocation (bin) {
+  if (!IS_WIN || /\.exe$/i.test(bin)) return { file: bin, prefix: [] }
+  const dirs = path.isAbsolute(bin)
+    ? [path.dirname(bin)]
+    : [...String(process.env.PATH || '').split(path.delimiter), ...candidates().map(p => path.dirname(p))]
+  for (const dir of dirs) {
+    const cli = path.join(dir, 'node_modules', 'pm2', 'bin', 'pm2')
+    if (dir && fs.existsSync(cli)) return { file: process.execPath, prefix: [cli] }
+  }
+  return null
+}
+
+function runAsync (command, args, timeout) {
+  return new Promise(resolve => {
+    let child
+    try {
+      child = spawn(command.file, [...command.prefix, ...args], {
+        windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+      })
+    } catch (err) {
+      resolve({ ok: false, out: '', err: err.message, missing: err.code === 'ENOENT' })
+      return
+    }
+    let out = ''; let err = ''; let failure = ''; let settled = false
+    const finish = code => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ ok: code === 0 && !failure, out: out.trim(), err: failure || err.trim(), missing: false })
+    }
+    const collect = (type, text) => {
+      if (settled) return
+      if (type === 'out') out += text
+      else err += text
+      if (out.length + err.length > 4 * 1024 * 1024) {
+        failure = 'PM2 输出过长，停止读取'
+        child.kill()
+        finish(1)
+      }
+    }
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8')
+    child.stdout.on('data', text => collect('out', text))
+    child.stderr.on('data', text => collect('err', text))
+    const timer = setTimeout(() => {
+      failure = 'PM2 命令超时'
+      child.kill()
+      finish(1)
+    }, timeout)
+    child.once('error', error => { failure = error.message; finish(1) })
+    child.once('close', finish)
+  })
+}
+
+/** Startup recovery must not block the bot event loop while PM2 starts. */
+export async function pm2Async (args = [], { timeout = 30000 } = {}) {
+  const bins = cachedResolved && cached ? [cached] : ['pm2', ...candidates()]
+  for (const bin of [...new Set(bins)]) {
+    const command = asyncInvocation(bin)
+    if (!command) continue
+    if (!cachedResolved || cached !== bin) {
+      if (!(await runAsync(command, ['-v'], 10000)).ok) continue
+      cached = bin
+      cachedResolved = true
+    }
+    return await runAsync(command, args, timeout)
+  }
+  return { ok: false, out: '', err: '找不到 PM2，无法恢复已部署服务，请检查 PM2 安装与 PATH', missing: true }
+}
+
+export async function pm2Processes () {
+  const result = await pm2Async(['jlist'])
+  if (!result.ok) return { ok: false, processes: [], error: result.err || '读取 PM2 进程失败' }
+  try {
+    return { ok: true, processes: parseProcessList(result.out) }
+  } catch (err) {
+    return { ok: false, processes: [], error: err.message }
   }
 }
