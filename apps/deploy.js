@@ -198,10 +198,12 @@ export class memeDeploy extends plugin {
       try {
         const probe = await MemeApi.probeGenerate()
         lines.push(probe.state === 'ok'
-          ? `✅ 生成接口：可用（${probe.path}）`
-          : '❌ 生成接口：这个地址上没有能用的生成路由（多半填成了预览站或别的服务）')
+          ? `✅ 实际出图：摸头测试通过（${probe.path}）`
+          : probe.state === 'failed'
+            ? `❌ 实际出图：失败\n   ${probe.error}`
+            : '❌ 实际出图：找不到摸头生成路由（可能未启用摸头，或服务地址填错）')
       } catch (err) {
-        lines.push(`❌ 生成接口：探测失败（${err.message}）`)
+        lines.push(`❌ 实际出图：探测失败（${err.message}）`)
       }
     }
     lines.push(`${MemeIndex.isEmpty ? '❌' : '✅'} 本地索引：${MemeIndex.memeCount} 个表情 / ${MemeIndex.keywordCount} 个关键词`)
@@ -225,7 +227,7 @@ export class memeDeploy extends plugin {
       repoCount = fs.readdirSync(reposDir).filter(d =>
         fs.existsSync(path.join(reposDir, d, '.git'))).length
     }
-    lines.push(`${repoCount > 0 ? '✅' : '⬜'} 资源仓库：${repoCount}/${(Config.get('repos') || []).length} 个`)
+    lines.push(`${repoCount > 0 ? '✅' : '⬜'} 社区仓库：${repoCount}/${(Config.get('repos') || []).length} 个`)
     lines.push(`   路径：${reposDir}${customRepos ? '（配置指定）' : '（默认）'}`)
 
     // docker 压成一行（没装 / 装了没启动 / 容器在不在），不铺开占屏
@@ -330,7 +332,12 @@ export class memeDeploy extends plugin {
       try {
         const r = await MemeIndex.refreshFromApi()
         msgs.push(`\n✅ 索引已建立：${r.count} 个表情 / ${r.keywordCount} 个关键词`)
-        msgs.push('直接发 #摸头 试试吧~')
+        try {
+          const probe = await MemeApi.probeGenerate()
+          msgs.push(probe.state === 'ok'
+            ? '✅ 实际摸头出图测试通过，直接发 #摸头 就能用~'
+            : `⚠️ 实际摸头出图未通过：${probe.error || '生成路由不存在'}`)
+        } catch { msgs.push('⚠️ 实际出图检查未完成，请发 #meme部署状态 检查') }
         if (Config.get('enableWeb')) {
           msgs.push(`在线预览：${Config.getWebUrl()}/memes`)
         }
@@ -355,7 +362,7 @@ export class memeDeploy extends plugin {
       gitProxy: Config.get('gitProxy') || '',
       port
     })
-    if (!fs.existsSync(file) || !fs.existsSync(path.join(pluginResources, 'deploy', 'python_runtime.py'))) {
+    if (!fs.existsSync(file) || !['python_runtime.py', 'python_assets.py'].every(name => fs.existsSync(path.join(pluginResources, 'deploy', name)))) {
       await e.reply(`❌ 部署脚本不存在，请重新安装插件`)
       return true
     }

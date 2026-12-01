@@ -12,7 +12,7 @@ import { pickDaily } from '../utils/daily.js'
 import { safePool, pickSome, dropProtectedIfMaster } from '../utils/funPool.js'
 import { renderGrid } from '../utils/gridImage.js'
 import { blocked, emptyIndexTip } from '../utils/guard.js'
-import { getMemberList, getMemberInfo, groupNameOf } from '../utils/user.js'
+import { getMemberList, getMemberInfo, groupNameOf, targetMentions } from '../utils/user.js'
 import { dataPath, ensureDir, uniqueName, unlinkQuietly } from '../utils/file.js'
 import { logPrefix } from '../constants/path.js'
 
@@ -99,7 +99,7 @@ export class memeFun extends plugin {
     const stop = await this.precheck(e, 'cp')
     if (stop !== null) return stop
 
-    const ats = e.message.filter(m => m.type === 'at').map(m => String(m.qq))
+    const ats = targetMentions(e).map(m => String(m.qq))
     let uids = _.uniq(ats).slice(0, 2)
 
     if (uids.length < 2) {
@@ -165,7 +165,7 @@ export class memeFun extends plugin {
     const stop = await this.precheck(e, 'combo')
     if (stop !== null) return stop
 
-    const at = e.message.find(m => m.type === 'at')
+    const at = targetMentions(e)[0]
     const uid = String(at?.qq || e.sender.user_id)
     // 上限 9：QQ 气泡里一张图最宽约 420px，8 格已经是「名字还读得清」的边界
     const n = _.clamp(parseInt(Config.get('comboCount')) || 6, 1, 9)
@@ -311,7 +311,7 @@ export class memeFun extends plugin {
     const stop = await this.precheck(e, 'nest')
     if (stop !== null) return stop
 
-    const at = e.message.find(m => m.type === 'at')
+    const at = targetMentions(e)[0]
     const uid = String(at?.qq || e.sender.user_id)
 
     const maxSteps = _.clamp(parseInt(Config.get('nestMaxSteps')) || 3, 1, 5)

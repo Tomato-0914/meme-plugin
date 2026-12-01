@@ -444,11 +444,16 @@ def main():
                 runtime.write_pm2_config(args.pm2_config)
                 output('OK', 'PM2 托管配置已更新')
             elif args.download:
-                meme = runtime.venv / ('Scripts/meme.exe' if os.name == 'nt' else 'bin/meme')
+                assets_script = Path(__file__).with_name('python_assets.py')
                 try:
-                    text = runtime.run([meme, 'download'], timeout=300)
-                    if re.search(r'No resource url available|download failed|Failed to download|参数.*匹配失败', text, re.I):
+                    with install_lock(runtime.root):
+                        text = runtime.run([runtime.py(), assets_script, '--data-dir', runtime.data,
+                                            '--git-proxy', args.git_proxy], timeout=300)
+                    if re.search(r'::WARN::|No resource url available|download failed|Failed to download|参数.*匹配失败', text, re.I):
+                        warnings = [line[8:] for line in text.splitlines() if line.startswith('::WARN::')]
                         print('  ⚠️ 素材下载有失败项，服务仍可启动；详情见 python-runtime/deploy.log', flush=True)
+                        for warning in warnings:
+                            print('  ⚠️ ' + warning, flush=True)
                     else:
                         output('OK', '素材下载完成')
                 except CommandError:

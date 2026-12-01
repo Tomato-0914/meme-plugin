@@ -13,6 +13,18 @@
 
 import { logPrefix } from '../constants/path.js'
 
+/**
+ * QQBot group events prepend an @bot segment to wake the bot. That segment is
+ * not an avatar/text argument. Keep real user mentions and non-QQBot behaviour.
+ */
+export function targetMentions (e) {
+  const ats = (e.message || []).filter(m => m.type === 'at')
+  const adapter = e.bot?.adapter?.id ?? e.bot?.version?.id
+  if (String(adapter || '').toLowerCase() !== 'qqbot') return ats
+  const self = String(e.self_id ?? e.bot?.uin ?? '')
+  return self ? ats.filter(m => String(m.qq) !== self) : ats
+}
+
 /** 纯数字才可能是 QQ 号。官方 bot 的 openid、微信 wxid 拿去拼 qlogo 只会得到一张灰头像 */
 const isQQ = uid => /^\d{5,}$/.test(String(uid ?? ''))
 

@@ -317,7 +317,9 @@ Ok "配置已写入 $ConfigFile"
 
 # ── 6. 下载内置表情资源 ───────────────────────────────
 Step '下载内置表情素材'
-& $Py -u $RuntimeScript --data-dir $DataDir --download
+$AssetArgs = @('--data-dir', $DataDir, '--download')
+if ($GitProxy) { $AssetArgs += @('--git-proxy', $GitProxy) }
+& $Py -u $RuntimeScript @AssetArgs
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # ── 7. pm2 起服务 ─────────────────────────────────────

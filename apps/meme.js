@@ -10,7 +10,7 @@ import { renderDetail } from '../utils/detailImage.js'
 import { fetchImage } from '../utils/download.js'
 import { uniqueName, unlinkQuietly, ensureDir, dataPath } from '../utils/file.js'
 import { blocked } from '../utils/guard.js'
-import { getAvatarUrl, getSelfAvatarUrl, getMemberInfo, groupNameOf } from '../utils/user.js'
+import { getAvatarUrl, getSelfAvatarUrl, getMemberInfo, groupNameOf, targetMentions } from '../utils/user.js'
 import { logPrefix } from '../constants/path.js'
 
 async function getMasterQQ () {
@@ -88,6 +88,7 @@ export class memeMaker extends plugin {
     // 数组而非单变量：旧版多图时 fileLoc 被循环覆盖，只有最后一张会被删，前面的全部泄漏
     const fileLocs = []
     let userInfos
+    const ats = targetMentions(e)
 
     if (info.params_type.max_images > 0) {
       // 每张图都记着「这是谁的头像」（uid，非头像来源为 null）。
@@ -111,13 +112,11 @@ export class memeMaker extends plugin {
             if (val.type === 'image') imgs.push({ uid: null, url: val.url })
           }
         }
-      } else if (e.img) {
+      } else if (e.img?.length) {
         imgs.push(...e.img.map(url => ({ uid: null, url })))
-      } else if (e.message.filter(m => m.type === 'at').length > 0) {
+      } else if (ats.length > 0) {
         imgs = await Promise.all(
-          e.message
-            .filter(m => m.type === 'at')
-            .map(async at => ({ uid: at.qq, url: await getAvatarUrl(e, at.qq) }))
+          ats.map(async at => ({ uid: at.qq, url: await getAvatarUrl(e, at.qq) }))
         )
         imgs = imgs.filter(i => i.url)
       }
@@ -180,7 +179,6 @@ export class memeMaker extends plugin {
     // 群成员信息先算出来：底下「没给文字就拿被 @ 的人当文字」也要用同一份名字。
     // 原来那里直接读 at 段的 text，可 at 段带不带 text 是各适配器自己定的，
     // 不带的时候文字就成了空串，出图是一张没字的表情
-    const ats = e.message.filter(m => m.type === 'at')
     if (ats.length > 0) {
       userInfos = await Promise.all(ats.map(ui => getMemberInfo(e, ui.qq, ui.text)))
     } else {

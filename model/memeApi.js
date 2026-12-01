@@ -50,6 +50,7 @@ function apiError (status, text) {
     detail = String(text || '')
   }
   detail = detail.trim()
+  if (!detail && status >= 500 && status <= 599) detail = 'Internal Server Error'
   if (!detail) return `服务端拒绝了这次生成（HTTP ${status}）`
 
   // 服务端说没这个表情：本地索引比服务端旧了（对方更新时删掉/改名了这个表情），
@@ -68,6 +69,11 @@ function apiError (status, text) {
   // 405 是「路径在、方法不对」。调用方已经把几种常见路径都试过一遍还全灭，
   // 说明这个地址上的服务压根不是能生成的那种 —— 把英文原句甩到群里，
   // 用户既看不出是自己地址填错，也不知道下一步该干什么
+  if (status >= 500 && status <= 599 && /^(internal server error|server error|bad gateway|service unavailable|gateway timeout)$/i.test(detail)) {
+    return 'meme 服务生成失败（HTTP ' + status + '）\n' +
+      '可能缺少内置图片素材，也可能是服务端模板出错。请主人发 #meme部署状态 检查实际出图；' +
+      (Config.isLocalService() ? '插件部署的 venv 可发 #meme更新 补齐素材，仍失败请检查 meme 服务日志。' : '外部服务请联系服务提供方检查日志和素材。')
+  }
   if (status === 405) {
     return '这个地址上的服务不接受生成请求 😵\n' +
       '可能填成了预览站、别的机器人服务，或者服务版本跟插件对不上。\n' +
@@ -338,13 +344,9 @@ const MemeApi = {
   },
 
   /**
-   * 探一下「这个地址到底能不能生成」。
-   *
-   * 用 GET 打生成路径就够了：FastAPI 对「路径存在但只收 POST」回 405，
-   * 对「路径根本不存在」回 404 —— 不用真塞图片去生成，也不占服务端 CPU。
-   * 部署状态里挂这一行，才能在「列表能拉、一生成就挂」的时候提前发现问题。
-   *
-   * @returns {Promise<{state: 'ok'|'missing', path?: string}>}
+   * Real, bounded generation probe: a registered POST route is not a working
+   * template. Use an embedded test PNG, never a QQ avatar or outgoing message.
+   * @returns {Promise<{state: 'ok'|'missing'|'failed', path?: string, error?: string}>}
    */
   async probeGenerate (key = 'petpet') {
     const base = Config.getApiUrl()
@@ -354,18 +356,31 @@ const MemeApi = {
       if (!paths.includes(p)) paths.push(p)
     }
     genTemplates(base).forEach(push)
-    const fromDoc = await genTemplatesFromDoc()
-    fromDoc.forEach(push)
-
+    ;(await genTemplatesFromDoc()).forEach(push)
+    let registered = ''
     for (const path of paths) {
       const { res } = await request(path)
-      // 405 = 这条路径确实注册了 POST（生成接口本身）；2xx/4xx 说明路径也在，
-      // 只有 404 才是「这个地址上没有它」，接着试下一条
-      if (res.status === 405) return { state: 'ok', path }
-      if (res.status !== 404) return { state: 'ok', path }
+      if (res.status === 405 || res.ok) { registered = path; break }
+      if (res.status !== 404) {
+        return { state: 'failed', path, error: `生成路由探测被拒绝（HTTP ${res.status}）` }
+      }
     }
-    return { state: 'missing' }
+    if (!registered) return { state: 'missing' }
+    const form = new FormData()
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGMwTptJU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULAKbkyD3xKY9xAAAAAElFTkSuQmCC', 'base64')
+    form.append('images', new Blob([png], { type: 'image/png' }), 'probe.png')
+    const result = await this.generate(key, form)
+    if (!result.ok) return { state: 'failed', path: registered, error: result.error }
+    const b = result.buffer
+    const image = b?.length > 12 && (
+      /^GIF8[79]a$/.test(b.subarray(0, 6).toString('ascii')) ||
+      b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
+      b.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) ||
+      (b.subarray(0, 4).toString('ascii') === 'RIFF' && b.subarray(8, 12).toString('ascii') === 'WEBP'))
+    if (!image) return { state: 'failed', path: registered, error: '生成接口返回的不是图片，请检查服务地址和反向代理' }
+    return { state: 'ok', path: registered }
   }
+
 }
 
 export default MemeApi

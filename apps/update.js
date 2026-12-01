@@ -7,6 +7,7 @@ import Preview from '../model/preview.js'
 import { logPrefix } from '../constants/path.js'
 import { syncMemeDirs, tomlPath, venvMemePath } from '../utils/memeDirs.js'
 import { syncRepos } from '../utils/repos.js'
+import { repairBuiltinAssets } from '../utils/pythonAssets.js'
 import { clearImageCaches } from '../utils/cleanup.js'
 import { pm2, pm2Proc } from '../utils/pm2.js'
 import { containerInfo, isOurs, memeDirsEnv, recreateContainer, containerLogs } from '../utils/docker.js'
@@ -146,22 +147,30 @@ export class memeUpdate extends plugin {
     }
 
     const repos = Config.get('repos') || []
-    if (repos.length === 0) {
-      await e.reply('没有配置任何表情仓库')
-      return true
-    }
 
     await e.reply('🔄 开始更新表情包资源...')
     const msgs = []
     // 拉仓库那套搬到 utils/repos.js 了：docker 部署也要用同一份
-    const sync = await syncRepos({ onMessage: t => msgs.push(t) })
+    const sync = repos.length
+      ? await syncRepos({ onMessage: t => msgs.push(t) })
+      : { noChange: [], hasUpdates: false }
     const noChange = sync.noChange
     const hasUpdates = sync.hasUpdates
+    // Community repositories and wheel image assets are independent. Do not
+    // skip asset repair merely because all five git repositories are current.
+    const assets = await repairBuiltinAssets()
+    if (assets.attempted) msgs.push(assets.message)
 
     if (!hasUpdates) {
+      if (assets.attempted) {
+        try {
+          const probe = await MemeApi.probeGenerate()
+          msgs.push(probe.state === 'ok' ? '✅ 实际摸头出图测试通过' : `⚠️ 实际摸头出图仍失败：${probe.error || '生成路由不存在'}`)
+        } catch { msgs.push('⚠️ 实际出图探测未完成，请发 #meme部署状态 检查') }
+      }
       await e.reply(msgs.length
-        ? `${msgs.join('\n')}\n\n📭 其余仓库无更新`
-        : '📭 全部仓库都已是最新，无需更新')
+        ? `${msgs.join('\n')}\n\n${repos.length ? '📭 其余仓库无更新' : 'ℹ️ 未配置社区表情仓库'}`
+        : repos.length ? '📭 全部仓库都已是最新，无需更新' : '没有配置任何表情仓库')
       return true
     }
 

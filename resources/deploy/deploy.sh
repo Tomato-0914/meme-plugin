@@ -291,7 +291,7 @@ step "下载内置表情素材"
 # 必须加超时：这步要从 GitHub 拉几百个文件，国内无代理时会长时间干等
 # （实测 6 分钟一个文件都没落盘）。素材缺失只影响用到它的那部分表情，
 # 服务本身照样起得来，所以宁可超时跳过，也不要让整个部署卡死在这里。
-"$PY" -u "$RUNTIME_SCRIPT" --data-dir "$DATA_DIR" --download || exit 1
+"$PY" -u "$RUNTIME_SCRIPT" --data-dir "$DATA_DIR" --git-proxy "$GIT_PROXY" --download || exit 1
 
 # ── 7. pm2 起服务 ─────────────────────────────────────
 step "启动 meme 服务"
