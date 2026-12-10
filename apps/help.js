@@ -4,6 +4,7 @@ import { renderHelp } from '../utils/helpImage.js'
 import { unlinkQuietly } from '../utils/file.js'
 import { blocked } from '../utils/guard.js'
 import { logPrefix } from '../constants/path.js'
+import { isQQBot } from '../utils/user.js'
 
 export class memeHelp extends plugin {
   constructor () {
@@ -54,7 +55,9 @@ export class memeHelp extends plugin {
     }
 
     // 出图失败（缺 puppeteer / 内存不足）时退回纯文字，功能不受影响
-    await e.reply(this.textHelp(web, canMake, local, fun))
+    // 纯文字兜底在 QQ 官方机器人上不带网址（没报备的网址会让整条消息发不出去）
+    const qqbot = isQQBot(e)
+    await e.reply(this.textHelp(qqbot ? null : web, qqbot ? false : canMake, local, fun))
     return true
   }
 

@@ -14,6 +14,7 @@ import {
 } from '../utils/docker.js'
 import { syncRepos } from '../utils/repos.js'
 import { beginTask, endTask, busyTip } from '../utils/lock.js'
+import { isQQBot } from '../utils/user.js'
 
 const IS_WIN = process.platform === 'win32'
 
@@ -338,7 +339,7 @@ export class memeDeploy extends plugin {
             ? '✅ 实际摸头出图测试通过，直接发 #摸头 就能用~'
             : `⚠️ 实际摸头出图未通过：${probe.error || '生成路由不存在'}`)
         } catch { msgs.push('⚠️ 实际出图检查未完成，请发 #meme部署状态 检查') }
-        if (Config.get('enableWeb')) {
+        if (Config.get('enableWeb') && !isQQBot(e)) {
           msgs.push(`在线预览：${Config.getWebUrl()}/memes`)
         }
       } catch (err) {

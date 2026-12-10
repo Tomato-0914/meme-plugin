@@ -5,6 +5,7 @@ import { unlinkQuietly } from '../utils/file.js'
 import { blocked, emptyIndexTip } from '../utils/guard.js'
 import { withSendTarget } from '../utils/webLink.js'
 import { logPrefix } from '../constants/path.js'
+import { isQQBot } from '../utils/user.js'
 
 export class memeSearch extends plugin {
   constructor () {
@@ -38,7 +39,8 @@ export class memeSearch extends plugin {
     const hits = MemeIndex.search(query)
     // 命中时不附链接：出图那类回复每条都甩一串域名太占版面，
     // 只有「没找到」和「出图失败」才给 Web 站兜底入口
-    const webLink = Config.get('enableWeb')
+    // QQ 官方机器人不让发没报备的网址，带上会整条消息发不出去
+    const webLink = Config.get('enableWeb') && !isQQBot(e)
       ? `\n🔍 搜索预览：${withSendTarget(`${Config.getWebUrl()}/memes`, e)}`
       : ''
 

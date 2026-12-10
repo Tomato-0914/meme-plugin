@@ -178,7 +178,92 @@ if [ -z "$PY" ]; then
   fi
   ok "Python 安装完成（$($PY --version 2>&1)）"
 fi
-ok "环境就绪（$($PY --version 2>&1)，git，pm2）"
+
+# ── 1.5 系统依赖：有就跳过，没有就装 ───────────────────
+# 下面三样 pip 装不了，缺了要么建不出虚拟环境、要么服务起不来、要么出图中文是方框。
+
+# 当前系统用的包管理器，用来挑包名（各发行版叫法不一样）
+pkg_manager () {
+  for m in apt-get dnf yum pacman apk; do
+    command -v "$m" >/dev/null 2>&1 && { echo "$m"; return; }
+  done
+}
+PKG_MGR="$(pkg_manager)"
+
+# a) venv / ensurepip：Debian / Ubuntu 的 Python 默认不带，
+#    python3 -m venv 会报 ensurepip is not available。
+#    光 import ensurepip 测不出来（模块在、里面的 pip 安装包不在），只能真建一个试试
+can_venv () {
+  local tmp rc
+  tmp="$(mktemp -d 2>/dev/null || echo "/tmp/meme-venv-check-$$")"
+  "$PY" -m venv "$tmp/v" >/dev/null 2>&1
+  rc=$?
+  rm -rf "$tmp"
+  return $rc
+}
+if ! can_venv; then
+  PYVER=$("$PY" -c 'import sys;print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null)
+  step "安装 Python 虚拟环境组件（python3-venv）"
+  install_pkg python3-venv || install_pkg "python${PYVER}-venv"
+  if can_venv; then
+    ok "python3-venv 安装完成"
+  else
+    fail "自动装 python3-venv 失败：$(install_pkg_hint)｜请手动安装（Debian/Ubuntu：apt install python3-venv）后重发 #meme部署"
+  fi
+fi
+
+# b) libEGL / libGL：画图用的 skia-python 要动态加载这两个系统库，
+#    缺了服务一启动就报 libEGL.so.1: cannot open shared object file
+has_lib () {
+  local ldc
+  ldc="$(command -v ldconfig || echo /sbin/ldconfig)"
+  "$ldc" -p 2>/dev/null | grep -q "$1" && return 0
+  ls /usr/lib/"$1" /usr/lib64/"$1" /usr/lib/*-linux-gnu/"$1" /lib/*-linux-gnu/"$1" >/dev/null 2>&1
+}
+if [ "$(uname -s)" = "Linux" ] && { ! has_lib libEGL.so.1 || ! has_lib libGL.so.1; }; then
+  case "$PKG_MGR" in
+    apt-get) GL_PKGS="libegl1 libgl1" ;;
+    dnf|yum) GL_PKGS="mesa-libEGL mesa-libGL" ;;
+    pacman)  GL_PKGS="libglvnd" ;;
+    apk)     GL_PKGS="mesa-egl mesa-gl" ;;
+    *)       GL_PKGS="" ;;
+  esac
+  step "安装图形库 libEGL / libGL（画图组件要用）"
+  if [ -n "$GL_PKGS" ] && install_pkg $GL_PKGS && has_lib libEGL.so.1 && has_lib libGL.so.1; then
+    ok "libEGL / libGL 安装完成"
+  else
+    fail "自动装 libEGL / libGL 失败：$(install_pkg_hint)｜请手动安装（Debian/Ubuntu：apt install libegl1 libgl1）后重发 #meme部署"
+  fi
+fi
+
+# c) 中文字体：没有的话表情里的中文和插件出的图都是方框。
+#    缺字体不影响服务启动，所以装不上只提示、不中断部署
+has_cjk_font () {
+  if command -v fc-list >/dev/null 2>&1; then
+    [ -n "$(fc-list :lang=zh 2>/dev/null | head -1)" ]
+    return
+  fi
+  find /usr/share/fonts /usr/local/share/fonts "$HOME/.local/share/fonts" "$HOME/.fonts" \
+    \( -iname '*cjk*' -o -iname '*wqy*' -o -iname '*sourcehan*' -o -iname '*sarasa*' \) \
+    2>/dev/null | grep -q .
+}
+if [ "$(uname -s)" = "Linux" ] && ! has_cjk_font; then
+  case "$PKG_MGR" in
+    apt-get) FONT_PKGS="fonts-noto-cjk" ;;
+    dnf|yum) FONT_PKGS="google-noto-sans-cjk-fonts" ;;
+    pacman)  FONT_PKGS="noto-fonts-cjk" ;;
+    apk)     FONT_PKGS="font-noto-cjk" ;;
+    *)       FONT_PKGS="" ;;
+  esac
+  step "安装中文字体"
+  if [ -n "$FONT_PKGS" ] && install_pkg $FONT_PKGS && has_cjk_font; then
+    ok "中文字体安装完成"
+  else
+    echo "  ⚠️ 没装上中文字体，出图里的中文可能显示成方框：$(install_pkg_hint)｜可手动安装（Debian/Ubuntu：apt install fonts-noto-cjk）"
+  fi
+fi
+
+ok "环境就绪（$($PY --version 2>&1)，git，pm2，系统依赖）"
 
 # ── 2–3. 共用跨版本 Python 部署逻辑 ────────────────────
 # 元数据适配、依赖检查、坏环境备份/回滚与专属 Python 兜底均由同一实现负责。

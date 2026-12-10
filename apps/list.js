@@ -13,7 +13,8 @@ import { logPrefix } from '../constants/path.js'
 
 /** 群里发的 Web 站入口，统一文案；图里不画链接（图上的 URL 点不了） */
 function webLine (e) {
-  if (!Config.get('enableWeb')) return ''
+  // QQ 官方机器人不让发没报备的网址，带上会整条消息发不出去
+  if (!Config.get('enableWeb') || isQQBot(e)) return ''
   // 带上「哪个群、谁触发的」签名，网页里才有「发到本群 / 私发给我」两个按钮
   return `🔍 搜索预览：${withSendTarget(`${Config.getWebUrl()}/memes`, e)}`
 }

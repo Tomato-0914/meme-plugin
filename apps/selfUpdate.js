@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pluginPath, logPrefix } from '../constants/path.js'
 import { git as runGit } from '../utils/git.js'
+import { isQQBot } from '../utils/user.js'
 
 /**
  * 插件自身的更新（区别于 #meme更新 —— 那个更新的是表情资源仓库）。
@@ -146,8 +147,8 @@ export class memeSelfUpdate extends plugin {
     if (!fs.existsSync(path.join(pluginPath, '.git'))) {
       await e.reply(
         '❌ 插件目录不是 git 仓库，没法用指令更新\n' +
-        '删掉目录重新 clone 一次就能用了：\n' +
-        'git clone https://gitcode.com/ccxhan/meme-plugin.git'
+        '删掉目录重新 clone 一次就能用了' +
+        (isQQBot(e) ? '' : '：\ngit clone https://github.com/Tomato-0914/meme-plugin.git')
       )
       return true
     }
