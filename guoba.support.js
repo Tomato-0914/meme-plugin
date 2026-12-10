@@ -229,7 +229,7 @@ export function supportGuoba () {
         {
           field: 'pageSize',
           label: '每页表情数',
-          bottomHelpMessage: '列表也出带预览图的网格图。QQ 气泡最宽约 420px，24 个（6 列）每格约 70px 还能看清，调大只会更糊',
+          bottomHelpMessage: '列表出手机长图（固定 3 列），每 3 个一行，默认 48 个；太多图会很长、体积也大',
           component: 'InputNumber',
           componentProps: { min: 20, max: 300 }
         },

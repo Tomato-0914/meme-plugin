@@ -45,6 +45,27 @@ const PAD_H = 93
 const TARGET_RATIO = 1.12
 
 /**
+ * 手机长图（列表用）的尺寸。
+ *
+ * 聊天气泡里的缩略图看不清没关系，手机上点开后图片按屏幕宽度铺满、上下滑着看，
+ * 所以不再追宽高比，改为列数固定、格子和字都放大：
+ * 3 列、CSS 宽 664px，在约 390pt 宽的手机屏上缩放约 0.59，
+ * 标签 19px ≈ 11pt、预览区 ≈ 110pt，不用再双指放大。
+ */
+const LONG = {
+  columns: 3,
+  cellW: 212, // 含 gap
+  gap: 12,
+  pad: 20,
+  picH: 180,
+  label: 19,
+  sub: 14.5,
+  title: 26,
+  footer: 16,
+  thumbWidth: 360
+}
+
+/**
  * 挑列数：取「宽高比达标」的最小列数。
  *
  * 达标的前提下列数越少，单元格在最终显示里占的比例就越大、缩略图越清楚，
@@ -65,18 +86,25 @@ function bestColumns (n) {
  * @param {Array<{key:string, label:string, sub?:string, dataUri?:string}>} items
  *        自带 dataUri 的条目直接用它当图（「整活」拼的是刚生成出来的结果，
  *        那些图不在 preview 缓存里、也没有对应的 key 可查）；不带就按 key 去拿预览缩略图
- * @param {{title?:string, footer?:string, columns?:number, thumbWidth?:number, out?:string}} opts
- *        out 传了就写到指定路径（列表分页图要落盘复用），不传则用带时间戳的临时名
+ * @param {{title?:string, footer?:string, columns?:number, thumbWidth?:number, out?:string, layout?:'grid'|'long'}} opts
+ *        out 传了就写到指定路径（列表分页图要落盘复用），不传则用带时间戳的临时名；
+ *        layout 为 long 时出手机长图（列数固定、格子和字放大），默认 grid 按气泡宽高比排
  * @returns {Promise<string>} 生成的图片路径
  */
 export async function renderGrid (items, opts = {}) {
+  const long = opts.layout === 'long'
   const {
     title = '',
     footer = '',
-    columns = bestColumns(items.length),
-    thumbWidth = 200,
+    columns = long ? LONG.columns : bestColumns(items.length),
+    thumbWidth = long ? LONG.thumbWidth : 200,
     out = ''
   } = opts
+  // 普通网格沿用原来的尺寸；长图整体放大
+  const sz = long
+    ? LONG
+    : { cellW: CELL_W, gap: 10, pad: 14, picH: 140, label: 14, sub: 11, title: 19, footer: 12.5 }
+  const width = columns * sz.cellW + sz.pad * 2
 
   // 先把缩略图都准备好，转成 data URI 直接内联，
   // 免得 puppeteer 去请求本地 HTTP 服务（多一层依赖、还可能撞上并发限制）
@@ -100,17 +128,17 @@ export async function renderGrid (items, opts = {}) {
 ${THEME_CSS}
 body {
   position: relative;
-  width: ${columns * 168 + 28}px;
-  padding: 14px;
+  width: ${width}px;
+  padding: ${sz.pad}px;
 }
 .title {
   position: relative;
   padding: 2px 4px 12px;
-  font-size: 19px;
+  font-size: ${sz.title}px;
   font-weight: 800;
   letter-spacing: .3px;
 }
-.grid { position: relative; display: grid; grid-template-columns: repeat(${columns}, 1fr); gap: 10px; }
+.grid { position: relative; display: grid; grid-template-columns: repeat(${columns}, 1fr); gap: ${sz.gap}px; }
 .cell {
   position: relative;
   overflow: hidden;
@@ -128,7 +156,7 @@ body {
 }
 .pic {
   display: flex; align-items: center; justify-content: center;
-  height: 140px; padding: 6px;
+  height: ${sz.picH}px; padding: 6px;
   /* 透明格用粉蓝双色棋盘，压得很淡：透明背景的表情占多数，格子一浓就盖过表情本身 */
   background:
     linear-gradient(45deg, rgba(255,168,200,.07) 25%, transparent 25% 75%, rgba(255,168,200,.07) 75%) 0 0/14px 14px,
@@ -144,15 +172,15 @@ body {
    列数会挑错，出图宽高比跟着飘 */
 .lb b {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-  font-size: 14px; font-weight: 700; color: #55424d; word-break: break-all; line-height: 1.35;
+  font-size: ${sz.label}px; font-weight: 700; color: #55424d; word-break: break-all; line-height: 1.35;
 }
 .lb i {
-  display: block; margin-top: 2px; font-size: 11px; font-style: normal; color: #ab99a5;
+  display: block; margin-top: 2px; font-size: ${sz.sub}px; font-style: normal; color: #ab99a5;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ft {
   position: relative;
-  padding: 12px 4px 2px; font-size: 12.5px; color: #93818d; line-height: 1.6;
+  padding: 12px 4px 2px; font-size: ${sz.footer}px; color: #93818d; line-height: 1.6;
 }
 </style></head><body>
 ${title ? `<div class="title"><span class="grad-text">🌸 ${esc(title)}</span></div>` : ''}
@@ -167,7 +195,6 @@ ${footer ? `<div class="ft">${esc(footer)}</div>` : ''}
 
   const dir = path.join(dataDir, 'list_cache')
   mkdirs(dir)
-  const width = columns * CELL_W + PAD_W
   if (!out) return shotHtml(html, path.join(dir, `grid_${Date.now()}_${process.pid}${getImgExt()}`), { width })
 
   // 要落盘复用的那张（列表分页图）先写临时名再改名：同一页会被好几个人同时翻，

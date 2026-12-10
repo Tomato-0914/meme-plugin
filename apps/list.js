@@ -34,6 +34,8 @@ async function renderPage (codes, page, totalPages, cacheName) {
     }),
     {
       title: `表情包列表 · 第 ${page}/${totalPages} 页`,
+      // 列表出手机长图：点开后按屏宽上下滑，每页能放得多
+      layout: 'long',
       // 不写死「下一页」：不带页码时是随机翻的，指路「再发一次换一批」更贴合，
       // 想按顺序看的人照样能自己指定页码
       footer: `共 ${MemeIndex.memeCount} 个表情　·　再发一次换一批，或 #meme列表 ${page < totalPages ? page + 1 : 1} 看指定页`,
@@ -85,7 +87,7 @@ export class memeList extends plugin {
       return true
     }
 
-    const pageSize = Config.get('pageSize') || 24
+    const pageSize = Config.get('pageSize') || 48
     const codes = MemeIndex.allCodes()
     const totalPages = Math.ceil(codes.length / pageSize)
     // 索引不空但一个都不剩，只能是 blackMemes 把它们全拉黑了。
@@ -113,7 +115,7 @@ export class memeList extends plugin {
       // （改配置不会清图片缓存）旧图还在，被拉黑的表情继续挂在列表里露脸。
       // 内容一变文件名就变，旧图交给 cleanupStale 24 小时后收走。
       const sig = crypto.createHash('md5').update(pageCodes.join(',')).digest('hex').slice(0, 8)
-      const loc = await renderPage(pageCodes, page, totalPages, `page_${page}_${pageSize}_${sig}${getImgExt()}`)
+      const loc = await renderPage(pageCodes, page, totalPages, `page_long_${page}_${pageSize}_${sig}${getImgExt()}`)
       // 页码、总数、翻页指令图里的标题和 footer 都印着了，不再用文字重复一遍。
       // 只有链接非得走文字 —— 图上的 URL 点不了
       const web = webLine(e)
