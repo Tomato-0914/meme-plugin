@@ -13,6 +13,12 @@
 
 import { logPrefix } from '../constants/path.js'
 
+/** 是否 QQ 官方机器人（TRSS 的 QQBot 适配器），按钮之类只在它上面发 */
+export function isQQBot (e) {
+  const adapter = e?.bot?.adapter?.id ?? e?.bot?.version?.id
+  return String(adapter || '').toLowerCase() === 'qqbot'
+}
+
 /**
  * QQBot group events prepend an @bot segment to wake the bot. That segment is
  * not an avatar/text argument. Keep real user mentions and non-QQBot behaviour.

@@ -8,6 +8,7 @@ import { getImgExt } from '../utils/browser.js'
 import { dataPath, ensureDir, unlinkQuietly } from '../utils/file.js'
 import { blocked, emptyIndexTip } from '../utils/guard.js'
 import { withSendTarget } from '../utils/webLink.js'
+import { isQQBot } from '../utils/user.js'
 import { logPrefix } from '../constants/path.js'
 
 /** 群里发的 Web 站入口，统一文案；图里不画链接（图上的 URL 点不了） */
@@ -15,6 +16,24 @@ function webLine (e) {
   if (!Config.get('enableWeb')) return ''
   // 带上「哪个群、谁触发的」签名，网页里才有「发到本群 / 私发给我」两个按钮
   return `🔍 搜索预览：${withSendTarget(`${Config.getWebUrl()}/memes`, e)}`
+}
+
+/**
+ * QQBot 翻页按钮：上一页 / 下一页点了直接发指令（首尾循环，和 footer 的指路一致），
+ * 跳转只把「#meme列表 」填进输入框，用户补上页码再发。
+ * 其他适配器不发：OneBot 会丢掉按钮段，但 icqq 之类不一定认识
+ */
+function pageButtons (e, page, totalPages) {
+  if (!isQQBot(e) || typeof segment?.button !== 'function' || totalPages < 2) return null
+  const prefix = Config.get('forceSharp') === false ? '' : '#'
+  const cmd = `${prefix}meme列表`
+  const prev = page > 1 ? page - 1 : totalPages
+  const next = page < totalPages ? page + 1 : 1
+  return segment.button([
+    { text: '上一页', callback: `${cmd} ${prev}` },
+    { text: '下一页', callback: `${cmd} ${next}` },
+    { text: '跳转', input: `${cmd} ` }
+  ])
 }
 
 /**
@@ -121,6 +140,8 @@ export class memeList extends plugin {
       const web = webLine(e)
       const parts = [segment.image(`file://${loc}`)]
       if (web) parts.push(web)
+      const buttons = pageButtons(e, page, totalPages)
+      if (buttons) parts.push(buttons)
       await e.reply(parts)
     } catch (err) {
       logger.error(`${logPrefix} 渲染列表失败: ${err.message}`)
