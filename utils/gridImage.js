@@ -49,20 +49,20 @@ const TARGET_RATIO = 1.12
  *
  * 聊天气泡里的缩略图看不清没关系，手机上点开后图片按屏幕宽度铺满、上下滑着看，
  * 所以不再追宽高比，改为列数固定、格子和字都放大：
- * 3 列、CSS 宽 664px，在约 390pt 宽的手机屏上缩放约 0.59，
- * 标签 19px ≈ 11pt、预览区 ≈ 110pt，不用再双指放大。
+ * 4 列、CSS 宽 728px，在约 390pt 宽的手机屏上缩放约 0.54，
+ * 标签 18px ≈ 10pt、预览区 ≈ 80pt，不用再双指放大。
  */
 const LONG = {
-  columns: 3,
-  cellW: 212, // 含 gap
+  columns: 4,
+  cellW: 172, // 含 gap
   gap: 12,
   pad: 20,
-  picH: 180,
-  label: 19,
-  sub: 14.5,
+  picH: 150,
+  label: 18,
+  sub: 13.5,
   title: 26,
   footer: 16,
-  thumbWidth: 360
+  thumbWidth: 300
 }
 
 /**

@@ -229,7 +229,7 @@ export function supportGuoba () {
         {
           field: 'pageSize',
           label: '每页表情数',
-          bottomHelpMessage: '列表出手机长图（固定 3 列），每 3 个一行，默认 48 个；太多图会很长、体积也大',
+          bottomHelpMessage: '列表出手机长图（固定 4 列），每 4 个一行，默认 48 个；太多图会很长、体积也大',
           component: 'InputNumber',
           componentProps: { min: 20, max: 300 }
         },
