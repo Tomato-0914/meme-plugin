@@ -65,13 +65,6 @@ export class memeSearch extends plugin {
       footer += `${footer ? '　·　' : ''}其中 ${byTag} 个按分类匹配`
     }
 
-    // 数量一多，图里的字在 QQ 气泡里会缩到几个像素——气泡最宽约 420px，
-    // 除以列数就是每格实际宽度：8 个约 105px 还能认字，24 个只剩 70px，80 个 35px。
-    // 所以名字再用文字补一份：文字不受图片缩放影响，还能直接长按复制
-    const nameLine = shown.length > 8
-      ? shown.map(h => '#' + h.keywords[0]).join('　')
-      : ''
-
     let loc
     try {
       loc = await renderGrid(
@@ -80,11 +73,10 @@ export class memeSearch extends plugin {
           label: '#' + h.keywords[0],
           sub: h.keywords.slice(1).join(' / ')
         })),
-        { title: `「${query}」找到 ${hits.length} 个表情`, footer }
+        // 4 列手机长图，图里的名字看得清，不再另外补一串文字
+        { title: `「${query}」找到 ${hits.length} 个表情`, footer, layout: 'long' }
       )
-      const parts = [segment.image(`file://${loc}`)]
-      if (nameLine) parts.push(nameLine)
-      await e.reply(parts)
+      await e.reply(segment.image(`file://${loc}`))
     } catch (err) {
       logger.error(`${logPrefix} 搜索出图失败: ${err.message}`)
       // 出图失败才退回文字，正常情况不发这一堆

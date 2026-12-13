@@ -61,7 +61,7 @@ export function supportGuoba () {
         {
           field: 'forceSharp',
           label: '必须带 # 前缀',
-          bottomHelpMessage: '关掉后「摸头」也能触发，但容易误触发，建议开着',
+          bottomHelpMessage: '关掉后「摸头」也能触发；关键词后要空一格再跟文字，「爬山去吗」这类聊天不会误触发。改完不用重启',
           component: 'Switch'
         },
         {

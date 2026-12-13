@@ -20,21 +20,20 @@ function webLine (e) {
 }
 
 /**
- * QQBot 翻页按钮：上一页 / 下一页点了直接发指令（首尾循环，和 footer 的指路一致），
- * 跳转只把「#meme列表 」填进输入框，用户补上页码再发。
+ * QQBot 翻页按钮：上一页 / 下一页点了直接发指令，第一页不放上一页、最后一页不放下一页；
+ * 跳转只把指令填进输入框，用户补上页码再发。
  * 其他适配器不发：OneBot 会丢掉按钮段，但 icqq 之类不一定认识
+ * @param {string} name 不带 # 的指令，如「meme列表」「meme分类 鸣潮」
  */
-function pageButtons (e, page, totalPages) {
+function pageButtons (e, page, totalPages, name = 'meme列表') {
   if (!isQQBot(e) || typeof segment?.button !== 'function' || totalPages < 2) return null
   const prefix = Config.get('forceSharp') === false ? '' : '#'
-  const cmd = `${prefix}meme列表`
-  const prev = page > 1 ? page - 1 : totalPages
-  const next = page < totalPages ? page + 1 : 1
-  return segment.button([
-    { text: '上一页', callback: `${cmd} ${prev}` },
-    { text: '下一页', callback: `${cmd} ${next}` },
-    { text: '跳转', input: `${cmd} ` }
-  ])
+  const cmd = `${prefix}${name}`
+  const row = []
+  if (page > 1) row.push({ text: '上一页', callback: `${cmd} ${page - 1}` })
+  if (page < totalPages) row.push({ text: '下一页', callback: `${cmd} ${page + 1}` })
+  row.push({ text: '跳转', input: `${cmd} ` })
+  return segment.button(row)
 }
 
 /**
@@ -158,7 +157,8 @@ export class memeList extends plugin {
       return true
     }
 
-    const tag = e.msg.replace(/^#?meme(s)?分类/, '').trim()
+    // 末尾空格加数字是页码：「#meme分类 鸣潮 2」
+    const [, tag, pageArg] = /^(.*?)(?:\s+(\d+))?$/.exec(e.msg.replace(/^#?meme(s)?分类/, '').trim())
     const tags = MemeIndex.getTags()
 
     // 不带参数：列出所有分类
@@ -183,15 +183,14 @@ export class memeList extends plugin {
       return true
     }
 
-    const limit = Config.get('searchMaxPreview') || 40
-    const shown = codes.slice(0, limit)
+    // 和列表一样出 4 列手机长图、按页翻：图里的名字看得清，不再另外补一串文字
+    const pageSize = Config.get('pageSize') || 48
+    const totalPages = Math.ceil(codes.length / pageSize)
+    const page = _.clamp(parseInt(pageArg) || 1, 1, totalPages)
+    const shown = codes.slice((page - 1) * pageSize, page * pageSize)
     // 出图这类回复不再附链接：每条都甩一串域名太占版面，入口留在列表和帮助里
-    let footer = ''
-    if (codes.length > limit) footer = `共 ${codes.length} 个，图里是前 ${limit} 个`
-
-    // 同搜索：格子多了图里的名字就读不了，名字另外用文字补一份
-    const nameLine = shown.length > 8
-      ? shown.map(code => '#' + (MemeIndex.infos[code]?.keywords?.[0] || code)).join('　')
+    const footer = totalPages > 1
+      ? `共 ${codes.length} 个　·　#meme分类 ${tag} ${page < totalPages ? page + 1 : 1} 看${page < totalPages ? '下一页' : '第一页'}`
       : ''
 
     let loc
@@ -201,10 +200,11 @@ export class memeList extends plugin {
           const kws = MemeIndex.infos[code]?.keywords || [code]
           return { key: code, label: '#' + kws[0], sub: kws.slice(1).join(' / ') }
         }),
-        { title: `📂 ${tag} · ${codes.length} 个表情`, footer }
+        { title: `📂 ${tag} · ${codes.length} 个表情${totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ''}`, footer, layout: 'long' }
       )
       const parts = [segment.image(`file://${loc}`)]
-      if (nameLine) parts.push(nameLine)
+      const buttons = pageButtons(e, page, totalPages, `meme分类 ${tag}`)
+      if (buttons) parts.push(buttons)
       await e.reply(parts)
     } catch (err) {
       logger.error(`${logPrefix} 渲染分类失败: ${err.message}`)
@@ -273,7 +273,8 @@ export class memeList extends plugin {
         }),
         {
           title: `🆕 最新表情 · ${count} 个`,
-          footer: '越靠前越新　·　刚装上的排最前面'
+          footer: '越靠前越新　·　刚装上的排最前面',
+          layout: 'long'
         }
       )
       await e.reply(segment.image(`file://${loc}`))

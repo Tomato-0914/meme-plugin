@@ -263,6 +263,31 @@ if [ "$(uname -s)" = "Linux" ] && ! has_cjk_font; then
   fi
 fi
 
+# 彩色 emoji 字体：列表、帮助等出图的标题图标（🌸📂🔍）缺它会显示成方框
+has_emoji_font () {
+  if command -v fc-list >/dev/null 2>&1; then
+    [ -n "$(fc-list ':charset=1f338:color=true' 2>/dev/null | head -1)" ]
+    return
+  fi
+  find /usr/share/fonts /usr/local/share/fonts "$HOME/.local/share/fonts" "$HOME/.fonts" \
+    -iname '*emoji*' 2>/dev/null | grep -q .
+}
+if [ "$(uname -s)" = "Linux" ] && ! has_emoji_font; then
+  case "$PKG_MGR" in
+    apt-get) EMOJI_PKGS="fonts-noto-color-emoji" ;;
+    dnf|yum) EMOJI_PKGS="google-noto-emoji-color-fonts" ;;
+    pacman)  EMOJI_PKGS="noto-fonts-emoji" ;;
+    apk)     EMOJI_PKGS="font-noto-emoji" ;;
+    *)       EMOJI_PKGS="" ;;
+  esac
+  step "安装 emoji 字体"
+  if [ -n "$EMOJI_PKGS" ] && install_pkg $EMOJI_PKGS && has_emoji_font; then
+    ok "emoji 字体安装完成（重启 Yunzai 后出图生效）"
+  else
+    echo "  ⚠️ 没装上 emoji 字体，出图里的图标可能显示成方框：$(install_pkg_hint)｜可手动安装（Debian/Ubuntu：apt install fonts-noto-color-emoji）"
+  fi
+fi
+
 ok "环境就绪（$($PY --version 2>&1)，git，pm2，系统依赖）"
 
 # ── 2–3. 共用跨版本 Python 部署逻辑 ────────────────────

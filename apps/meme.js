@@ -33,7 +33,8 @@ export class memeMaker extends plugin {
       priority: 5000,
       rule: [
         {
-          reg: Config.get('forceSharp') ? '^#' : '^#?',
+          // forceSharp 在 makeMeme 里判断，改配置不用重启
+          reg: '^#?',
           fnc: 'makeMeme'
         }
       ]
@@ -66,9 +67,14 @@ export class memeMaker extends plugin {
     if (!await MemeIndex.ensureReady()) return false
 
     // 只去掉前导 #，不能用 replace('#','') —— 参数分隔符也是 #（如 #爬#33）
+    const sharp = String(e.msg || '').startsWith('#')
+    if (!sharp && Config.get('forceSharp') !== false) return false
     const msg = _.trimStart(e.msg, '#')
     const hit = MemeIndex.match(msg)
     if (!hit) return false
+    // 不带 # 时关键词后面只能是空、空格、# 参数或「详情/帮助」，
+    // 否则「爬山去吗」「打游戏」这类聊天会被当成 #爬、#打 误触发
+    if (!sharp && !/^(\s|#|$)|^(详情|帮助)\s*$/.test(hit.rest)) return false
 
     const { keyword: target, code: targetCode, info } = hit
     if (!info || !info.params_type) {
