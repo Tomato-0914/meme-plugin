@@ -6,7 +6,7 @@ import Preview from '../model/preview.js'
 import Stats from '../model/stats.js'
 import { isBlackUser } from '../utils/black.js'
 import { coolLeft, markCool } from '../utils/cooldown.js'
-import { avatarBuffer, makeOne, nameOf, replyImage, mapLimit } from '../utils/memeMake.js'
+import { avatarBuffer, makeOne, nameOf, replyImage, mapLimit, withMemeButtons } from '../utils/memeMake.js'
 import { runNest, parseSteps, nestable, nestCandidates } from '../utils/nest.js'
 import { pickDaily } from '../utils/daily.js'
 import { safePool, pickSome, dropProtectedIfMaster } from '../utils/funPool.js'
@@ -149,7 +149,7 @@ export class memeFun extends plugin {
       const names = infos.map(i => _.trim(i.text, '@'))
       // 图里没有任何文字，所以「谁 × 谁」「用的哪个表情」只能靠这一行；
       // 发的就是原图，动图本来会动，不用再教人怎么拿动图
-      await replyImage(e, res.buffer, `💞 ${names[0]} × ${names[1]}　·　#${nameOf(code)}`, res.contentType)
+      await replyImage(e, res.buffer, `💞 ${names[0]} × ${names[1]}　·　#${nameOf(code)}`, res.contentType, [nameOf(code)])
       return true
     }
 
@@ -286,14 +286,14 @@ export class memeFun extends plugin {
       })
       // 只发图：最多 9 格、每格都印着 #表情名 且清晰可读（搜索那边格子多到
       // 字只剩几个像素才需要另发一份文字版），再列一遍就是重复
-      await e.reply(segment.image(`file://${loc}`))
+      await e.reply(withMemeButtons(e, segment.image(`file://${loc}`), picked.map(d => nameOf(d.code))))
     } catch (err) {
       logger.error(`${logPrefix} 整活拼图失败: ${err.message}`)
       // 拼图这一步也挂了（缺 puppeteer / 内存不足）就别浪费已经做好的图，
       // 挑第一张发出去，动图还是动的
       await replyImage(e, picked[0].buffer,
         `拼图失败了，先给一张：#${nameOf(picked[0].code)}`,
-        picked[0].contentType)
+        picked[0].contentType, [nameOf(picked[0].code)])
     } finally {
       if (loc) unlinkQuietly(loc)
     }
@@ -408,13 +408,13 @@ export class memeFun extends plugin {
       // 文案放最后：图先出来，说明跟在底下。链条用箭头串起来，
       // 对着上面图片的顺序就知道哪张是哪一层
       parts.push(`🎪 ${who} 的套娃：原图 → ${steps.map(s => '#' + nameOf(s.code)).join(' → ')}${tip}`)
-      await e.reply(parts)
+      await e.reply(withMemeButtons(e, parts, steps.map(s => nameOf(s.code))))
     } catch (err) {
       logger.error(`${logPrefix} 套娃发图失败: ${err.message}`)
       // 整条发不出去（图加起来太大）就只给最后一张成品
       await replyImage(e, steps[steps.length - 1].buffer,
         `叠了 ${steps.length} 层：${steps.map(s => '#' + nameOf(s.code)).join(' → ')}${tip}`,
-        steps[steps.length - 1].contentType)
+        steps[steps.length - 1].contentType, steps.map(s => nameOf(s.code)))
     } finally {
       for (const loc of locs) unlinkQuietly(loc)
     }
@@ -510,7 +510,7 @@ export class memeFun extends plugin {
       // 名字按 picked 的顺序列（并发生成，顺序和抽人时不一定一致），
       // 这样文字里的排列和上面图片的排列是对得上的
       parts.push(`🎪 全员#${keyword}　·　${picked.map(p => _.truncate(p.name, { length: 8 })).join('、')}`)
-      await e.reply(parts)
+      await e.reply(withMemeButtons(e, parts, [keyword]))
     } catch (err) {
       // 发不出去多半是图加起来太大（实测单张最大约 680KB，6 张 4MB），
       // 退回网格图：静态但至少发得出去
@@ -542,12 +542,12 @@ export class memeFun extends plugin {
         footer: `随机 ${picked.length} 位群友　·　图太大了，这张是静态版`,
         columns: gridColumns(items.length)
       })
-      await e.reply(segment.image(`file://${loc}`))
+      await e.reply(withMemeButtons(e, segment.image(`file://${loc}`), [keyword]))
     } catch (err) {
       logger.error(`${logPrefix} 全员拼图失败: ${err.message}`)
       await replyImage(e, picked[0].buffer,
         `只发得出一张：#${keyword}`,
-        picked[0].contentType)
+        picked[0].contentType, [keyword])
     } finally {
       if (loc) unlinkQuietly(loc)
     }
@@ -594,7 +594,7 @@ export class memeFun extends plugin {
       groupName: groupNameOf(e),
       name: e.sender.card || e.sender.nickname
     })
-    await replyImage(e, res.buffer, `🔮 今天的运势：${pick.fortune}`, res.contentType)
+    await replyImage(e, res.buffer, `🔮 今天的运势：${pick.fortune}`, res.contentType, [nameOf(pick.code)])
     return true
   }
 }

@@ -10,6 +10,7 @@ import { renderDetail } from '../utils/detailImage.js'
 import { fetchImage } from '../utils/download.js'
 import { uniqueName, unlinkQuietly, ensureDir, dataPath } from '../utils/file.js'
 import { blocked } from '../utils/guard.js'
+import { withMemeButtons } from '../utils/memeMake.js'
 import { getAvatarUrl, getSelfAvatarUrl, getMemberInfo, groupNameOf, targetMentions } from '../utils/user.js'
 import { logPrefix } from '../constants/path.js'
 
@@ -228,7 +229,8 @@ export class memeMaker extends plugin {
       const ext = res.contentType.split('/')[1] || 'gif'
       const resultLoc = dataPath('result', uniqueName(ext))
       fs.writeFileSync(resultLoc, res.buffer)
-      await e.reply(segment.image(`file://${resultLoc}`), Config.get('replyWithQuote'))
+      // 按钮用用户打的那个词：发 #摸头 就回 #摸头，不换成 keywords[0] 的 #摸
+      await e.reply(withMemeButtons(e, segment.image(`file://${resultLoc}`), [target]), Config.get('replyWithQuote'))
       unlinkQuietly(resultLoc)
       // 只在真发出去之后才记一次：失败、参数不够、被拦下的都不该进榜单
       Stats.record({

@@ -6,7 +6,7 @@ import MemeIndex from '../model/memeIndex.js'
 import { handleArgs } from './args.js'
 import { fetchImage } from './download.js'
 import { dataPath, ensureDir, uniqueName, unlinkQuietly } from './file.js'
-import { getAvatarUrl, getSelfAvatarUrl } from './user.js'
+import { getAvatarUrl, getSelfAvatarUrl, isQQBot } from './user.js'
 import { logPrefix } from '../constants/path.js'
 
 /**
@@ -19,6 +19,30 @@ import { logPrefix } from '../constants/path.js'
 
 /** 一个表情的第一个中文名，用于文案 */
 export const nameOf = code => MemeIndex.infos[code]?.keywords?.[0] || code
+
+/**
+ * QQBot 出图后附的表情指令按钮：点了把「#表情名 」填进输入框，补上 @ 或文字再发。
+ * 其他适配器不发：OneBot 会丢掉按钮段，但 icqq 之类不一定认识
+ * @param {string[]} keywords 表情名（不带 #），重复的只留一个；每行 3 个，最多 9 个
+ * @returns 按钮段，不该发时返回 null
+ */
+export function memeButtons (e, keywords) {
+  if (!isQQBot(e) || typeof segment?.button !== 'function') return null
+  const list = [...new Set(keywords.filter(Boolean))].slice(0, 9)
+  if (!list.length) return null
+  const rows = []
+  for (let i = 0; i < list.length; i += 3) {
+    rows.push(list.slice(i, i + 3).map(k => ({ text: `#${k}`, input: `#${k} ` })))
+  }
+  return segment.button(...rows)
+}
+
+/** 往要发的消息段后面补上表情按钮 */
+export function withMemeButtons (e, msg, keywords) {
+  const buttons = memeButtons(e, keywords)
+  if (!buttons) return msg
+  return [...(Array.isArray(msg) ? msg : [msg]), buttons]
+}
 
 /** 某人的头像 buffer，拿不到返回 null（不抛，调用方要能报人话） */
 export async function avatarBuffer (e, uid) {
@@ -47,12 +71,12 @@ export async function makeOne (code, buffers, userInfos) {
 }
 
 /** 生成结果落盘再发。segment.image 各适配器对 Buffer 的支持不一，走文件最稳（和 apps/meme.js 一致） */
-export async function replyImage (e, buffer, tail, contentType = 'image/gif') {
+export async function replyImage (e, buffer, tail, contentType = 'image/gif', keywords = []) {
   ensureDir('result')
   const loc = dataPath('result', uniqueName(contentType.split('/')[1] || 'gif'))
   fs.writeFileSync(loc, buffer)
   try {
-    await e.reply(tail ? [segment.image(`file://${loc}`), tail] : segment.image(`file://${loc}`))
+    await e.reply(withMemeButtons(e, tail ? [segment.image(`file://${loc}`), tail] : segment.image(`file://${loc}`), keywords))
   } finally {
     unlinkQuietly(loc)
   }
