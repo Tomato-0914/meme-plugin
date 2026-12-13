@@ -123,7 +123,7 @@ export async function renderHelp (info = {}) {
 
   const find = block('🔍', '找表情', [
     ['#meme搜索 猫', '出预览图，认关键词/分类/代码'],
-    ['#meme列表', '随机翻一页，可加页码'],
+    ['#meme列表', '从第 1 页看，可加页码'],
     ['#meme分类', '列出全部分类'],
     ['#meme分类 鸣潮', '出该分类的预览图'],
     ['#随机meme', '随机来一个'],

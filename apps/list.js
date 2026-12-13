@@ -55,9 +55,7 @@ async function renderPage (codes, page, totalPages, cacheName) {
       title: `表情包列表 · 第 ${page}/${totalPages} 页`,
       // 列表出手机长图：点开后按屏宽上下滑，每页能放得多
       layout: 'long',
-      // 不写死「下一页」：不带页码时是随机翻的，指路「再发一次换一批」更贴合，
-      // 想按顺序看的人照样能自己指定页码
-      footer: `共 ${MemeIndex.memeCount} 个表情　·　再发一次换一批，或 #meme列表 ${page < totalPages ? page + 1 : 1} 看指定页`,
+      footer: `共 ${MemeIndex.memeCount} 个表情　·　${page < totalPages ? `#meme列表 ${page + 1} 看下一页` : '已是最后一页，#meme列表 1 回到第一页'}`,
       out: loc
     }
   )
@@ -93,11 +91,7 @@ export class memeList extends plugin {
   }
 
   /**
-   * #meme列表 —— 不带页码时**每次随机翻一页**，带页码就看那一页。
-   *
-   * 原来不带页码恒定是第 1 页，944 个表情里永远只看得到同样那 24 个，
-   * 发第二次没有任何新东西。随机翻页让每次都有新面孔，
-   * 想按顺序看的人照样可以 `#meme列表 3`。
+   * #meme列表 —— 不带页码看第 1 页，带页码就看那一页，配合翻页按钮往后翻。
    */
   async showList (e) {
     if (blocked(e)) return false
@@ -125,7 +119,7 @@ export class memeList extends plugin {
         return true
       }
     } else {
-      page = _.random(1, totalPages)
+      page = 1
     }
 
     const pageCodes = codes.slice((page - 1) * pageSize, page * pageSize)
@@ -134,7 +128,7 @@ export class memeList extends plugin {
       // （改配置不会清图片缓存）旧图还在，被拉黑的表情继续挂在列表里露脸。
       // 内容一变文件名就变，旧图交给 cleanupStale 24 小时后收走。
       const sig = crypto.createHash('md5').update(pageCodes.join(',')).digest('hex').slice(0, 8)
-      const loc = await renderPage(pageCodes, page, totalPages, `page_long_${page}_${pageSize}_${sig}${getImgExt()}`)
+      const loc = await renderPage(pageCodes, page, totalPages, `page_long2_${page}_${pageSize}_${sig}${getImgExt()}`)
       // 页码、总数、翻页指令图里的标题和 footer 都印着了，不再用文字重复一遍。
       // 只有链接非得走文字 —— 图上的 URL 点不了
       const web = webLine(e)
